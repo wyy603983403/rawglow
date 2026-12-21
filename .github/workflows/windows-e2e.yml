@@ -25,7 +25,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install darktable 5.6.2 (official Windows installer, SHA-256 pinned)
-        # PowerShell, not Git Bash: MSYS would rewrite the installer's /S switch into a path.
+        # PowerShell, not Git Bash: MSYS would rewrite the installer's /switches into paths.
         shell: pwsh
         timeout-minutes: 15
         run: |
@@ -33,7 +33,9 @@ jobs:
           Invoke-WebRequest -Uri https://github.com/darktable-org/darktable/releases/download/release-5.6.2/darktable-5.6.2-win64.exe -OutFile dt.exe
           $hash = (Get-FileHash dt.exe -Algorithm SHA256).Hash.ToLower()
           if ($hash -ne "7f7a1eabcd0a1b548dcfacac842c8203fc85a4175697fb09f90bb891c8931edd") { throw "darktable installer SHA-256 mismatch: $hash" }
-          $p = Start-Process -FilePath .\dt.exe -ArgumentList "/S", "/D=C:\darktable" -Wait -PassThru
+          # The official installer is Inno Setup (not NSIS): unattended flags below.
+          $p = Start-Process -FilePath .\dt.exe -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/ALLUSERS", "/DIR=C:\darktable", "/LOG=dt-install.log" -Wait -PassThru
+          if (Test-Path dt-install.log) { Get-Content dt-install.log -Tail 15 }
           if ($p.ExitCode -ne 0) { throw "installer exit code $($p.ExitCode)" }
           if (-not (Test-Path C:\darktable\bin\darktable-cli.exe)) { Get-ChildItem C:\darktable -Recurse -Depth 1 | Select-Object -First 30; throw "darktable-cli.exe not found" }
           "C:\darktable\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
