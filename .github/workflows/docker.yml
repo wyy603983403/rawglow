@@ -28,3 +28,25 @@ jobs:
           docker run --rm --entrypoint python rawglow:test -c \
             "import torch, transformers, onnxruntime, cv2, rawpy, lensfunpy; print('imports ok')"
           docker images rawglow:test
+      - name: End-to-end look on a public-domain RAW
+        run: |
+          set -eux
+          mkdir -p e2e/raw e2e/out e2e/models
+          # Sony ILCE-7M3 sample from raw.pixls.us, CC0 public domain.
+          curl -fsSL -o e2e/raw/sample.ARW \
+            "https://raw.pixls.us/getfile.php/2414/nice/Sony%20-%20ILCE-7M3%20-%2014bit%2014bit%20compressed%20(3:2).ARW"
+          echo "250784580ea527442c09004417bb0eead484f2bf3ee8f9121a776ac65bb50d0f  e2e/raw/sample.ARW" | sha256sum -c
+          chmod 777 e2e/out e2e/models
+          docker run --rm -v "$PWD/e2e/models:/models" --entrypoint python rawglow:test \
+            -m rawglow models download /models
+          docker run --rm -v "$PWD/e2e/raw:/in:ro" -v "$PWD/e2e/out:/out" -v "$PWD/e2e/models:/models:ro" \
+            rawglow:test look /in /out --models /models --cpu-budget 4 | tee e2e/report.json
+          python3 - <<'PY'
+          import json, pathlib
+          report = json.loads(pathlib.Path("e2e/report.json").read_text())
+          assert report["failed"] == [] and len(report["completed"]) == 1, report
+          assert report["quality_approved"] is False
+          tifs = list(pathlib.Path("e2e/out/jobs").rglob("*.tif"))
+          assert tifs, "no TIFF master written"
+          print("end-to-end ok:", [(t.name, t.stat().st_size) for t in tifs])
+          PY
