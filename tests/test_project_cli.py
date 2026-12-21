@@ -19,7 +19,7 @@ def test_module_entrypoint_prints_help() -> None:
 
 def test_cli_offers_only_the_raw_finishing_commands() -> None:
     sub = next(a for a in build_parser()._actions if a.dest == "command")
-    assert sorted(sub.choices) == ["darktable-export", "doctor", "look"]
+    assert sorted(sub.choices) == ["darktable-export", "doctor", "look", "models"]
 
 
 def test_cli_rejects_missing_input(capsys) -> None:

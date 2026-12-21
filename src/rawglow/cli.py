@@ -86,6 +86,13 @@ def build_parser() -> argparse.ArgumentParser:
         "without it darktable-cli on PATH is used and recorded as unverified",
     )
 
+    models = sub.add_parser("models", help="manage the model files")
+    models_sub = models.add_subparsers(dest="models_command", required=True)
+    download = models_sub.add_parser(
+        "download", help="download the models from upstream and verify their SHA-256")
+    download.add_argument("directory", type=Path)
+    download.add_argument("--no-scene", action="store_true",
+                          help="skip OneFormer (only needed for the rich preset)")
     return parser
 
 
@@ -190,6 +197,15 @@ def main(argv: list[str] | None = None) -> int:
             )
         elif args.command == "look":
             return _look(args)
+        elif args.command == "models":
+            from .model_download import download_models
+
+            try:
+                download_models(args.directory, scene=not args.no_scene)
+            except OSError as exc:
+                print(f"error: download failed: {exc}", file=sys.stderr)
+                return 1
+            return 0
         else:  # defensive: argparse owns the command vocabulary
             parser.error(f"unknown command: {args.command}")
         print(result)
