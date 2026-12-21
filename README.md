@@ -48,12 +48,20 @@ rawglow doctor
 
 ## 模型
 
-把下面的文件放进同一个文件夹（例如 `models/`），运行时用 `--models` 指过去。每个文件的 SHA256 写在 [`models.lock.yaml`](models.lock.yaml)，程序会校验，对不上就拒绝运行。
+一条命令下载全部模型，每个文件下完都会核对 SHA256，对不上就删掉并报错：
+
+```bash
+rawglow models download ./models
+# 只用 natural / vivid 档、不需要 OneFormer 时：
+rawglow models download ./models --no-scene
+```
+
+已经下好的文件会被核对、不会重复下载；文件夹里同名但内容不同的文件不会被覆盖。也可以按下表自己下载，放进同一个文件夹。校验值写在 [`models.lock.yaml`](models.lock.yaml)。
 
 | 文件 | 用途 | 来源 | 许可证 |
 |---|---|---|---|
 | `face_detection_yunet_2023mar.onnx` | 找人脸 | [opencv/opencv_zoo](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) | MIT |
-| `modnet_photographic_portrait_matting.onnx` | 抠人像 | [ZHKKKe/MODNet](https://github.com/ZHKKKe/MODNet)（作者发布的 ONNX） | Apache-2.0 |
+| `modnet_photographic_portrait_matting.onnx` | 抠人像 | [ZHKKKe/MODNet](https://github.com/ZHKKKe/MODNet)（作者发布在 Google Drive，自动下载用的是 Hugging Face 上内容完全相同的[镜像](https://huggingface.co/DavG25/modnet-pretrained-models)） | Apache-2.0 |
 | `oneformer/`（整个文件夹） | 认天空、墙、衣服（仅 `rich` 档） | [shi-labs/oneformer_ade20k_swin_tiny](https://huggingface.co/shi-labs/oneformer_ade20k_swin_tiny)，版本 `05f2812` | MIT |
 
 OneFormer 是用 ADE20K 数据集训练的，该数据集的条款面向研究和教学用途。个人使用一般没有问题；如果要做商业产品，请自行评估。
@@ -97,13 +105,14 @@ What it does, per photo:
 
 Originals are read only. Passing all checks does not mean the photo looks good: `quality_approved` is always `false` until a person reviews it.
 
-**Requirements:** Python 3.10–3.12, darktable 5.6.2, ExifTool, and a git clone (each run records the code commit). Model weights are not in the repository; download them yourself and check them against [`models.lock.yaml`](models.lock.yaml) (see the table above).
+**Requirements:** Python 3.10–3.12, darktable 5.6.2, ExifTool, and a git clone (each run records the code commit). Model weights are not in the repository: `rawglow models download ./models` fetches them from upstream and verifies every SHA-256 (add `--no-scene` to skip OneFormer).
 
 **Platforms:** Linux is fully validated, including NVIDIA CUDA. macOS runs on CPU. On Windows, use WSL2 for now. CI runs the test suite on Linux, macOS and Windows.
 
 ```bash
 pip install -e ".[scene]"
 rawglow doctor
+rawglow models download ./models
 rawglow look RAW_DIR OUT_DIR --models MODELS_DIR
 ```
 
