@@ -3,7 +3,7 @@
 import cv2
 import numpy as np
 
-from .clothing_colour import AlignmentError, align_camera, in_gamut_linear, oklab
+from .clothing_colour import AlignmentError, align_camera, camera_valid, in_gamut_linear, oklab
 from .look import STRIP, _smooth, srgb_encode
 from .people_colour import face_region
 from .scene_sky import accepted_sky, subject_mask
@@ -61,8 +61,8 @@ def finish_sky(master, labels, faces, matte, reference, *, clothing=None):
     except AlignmentError as exc:
         return {**audit, "status": "no_reference", "reason": str(exc)}
 
-    valid = cv2.warpAffine(np.ones(camera.shape[:2], np.uint8), warp, size, flags=cv2.INTER_NEAREST)
-    allowed &= valid != 0
+    valid = camera_valid(camera.shape, warp, size)
+    allowed &= valid
     del valid
     if not allowed.any():
         return {**audit, **alignment, "status": "no_aligned_sky"}
