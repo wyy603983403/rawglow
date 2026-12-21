@@ -8,6 +8,7 @@ import math
 import re
 import sqlite3
 import struct
+from contextlib import closing
 from pathlib import Path
 
 from rawglow.core.camera_noise_profile import (
@@ -104,7 +105,7 @@ def insert_history(library, blob):
     """Enable the pinned module only in the one-source private lens library."""
     if len(blob) != 416:
         raise ValueError("darktable denoiseprofile v12 expects 416 bytes")
-    with sqlite3.connect(Path(library).resolve(strict=True)) as db:
+    with closing(sqlite3.connect(Path(library).resolve(strict=True))) as db, db:  # closed: Windows locks open files
         (image, next_num), = db.execute("SELECT id, history_end FROM images").fetchall()
         rows = db.execute("SELECT num, operation FROM history WHERE imgid=? ORDER BY num", (image,)).fetchall()
         if [num for num, _ in rows] != list(range(next_num)) or any(op == OPERATION for _, op in rows):

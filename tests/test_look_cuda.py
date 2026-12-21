@@ -583,7 +583,7 @@ def test_gpu_dependency_is_only_the_optional_extra_and_cpu_defaults_are_preserve
     assert len(re.findall(r"onnxruntime[-_]gpu", metadata, flags=re.IGNORECASE)) == 1
     runtime = (root / "requirements/runtime.txt").read_bytes()
     assert hashlib.sha256(runtime).hexdigest() == (
-        "c13148e0da33fb3b35e25a37573d164f7ec3144452f96ae7fac771387c132e01")
+        "86ea7dd6b248eff686edbfcbd877913a74415033d76badc41f58ba60c5e231ab")
     assert '{file = ["requirements/runtime.txt"]}' in metadata
     files = [*root.glob("requirements*.txt"), *(root / "requirements").iterdir()]
     for path in files:

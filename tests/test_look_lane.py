@@ -1,6 +1,7 @@
 """Look lane inside the real run_batch orchestration: identity, master, metadata guard."""
 
 import json
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -217,7 +218,7 @@ def test_no_face_retouch_leaves_pixels_and_non_timing_metadata_identical(look_ri
             # which necessarily differs for two job IDs.
             a, b = (json.loads(path.read_bytes()) for path in paths)
             for audit in (a, b):
-                assert audit["source_context"].pop("developed").endswith("/source.tif")
+                assert Path(audit["source_context"].pop("developed")).name == "source.tif"
                 assert audit["look_audit"].pop("stage_seconds")["retouch"] == 0
             assert a == b
         else:

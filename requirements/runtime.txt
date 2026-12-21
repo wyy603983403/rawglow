@@ -9,3 +9,5 @@ exifread
 lensfunpy==1.18.0
 rawpy>=0.18
 tifffile>=2023.0
+# Windows: Pillow does not export Little CMS, so float ICC transforms use python-lcms2.
+python-lcms2>=0.10,<1; sys_platform == 'win32'
