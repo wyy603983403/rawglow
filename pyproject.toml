@@ -16,6 +16,7 @@ cuda = [
 ]
 scene = [
     "torch>=2.2,<3",
+    "torchvision<1",
     "transformers",
     "scipy>=1.11,<2",
 ]

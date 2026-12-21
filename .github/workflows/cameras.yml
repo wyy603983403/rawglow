@@ -1,0 +1,39 @@
+name: Cameras
+
+on:
+  pull_request:
+    paths: ["Dockerfile", "docker/**", "requirements/**", "src/**", ".github/cameras/**",
+            ".github/scripts/camera_report.py", ".github/workflows/cameras.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  look:
+    name: look on one sample per camera family
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Build image
+        run: docker build -t rawglow:test .
+      - name: Fetch CC0 samples and models
+        run: |
+          set -euo pipefail
+          mkdir -p cams/raw cams/out cams/models
+          grep -v '^#' .github/cameras/samples.txt | while IFS='|' read -r name sha url _; do
+            curl -fsSL --retry 3 -o "cams/raw/$name" "$url"
+            echo "$sha  cams/raw/$name" | sha256sum -c
+          done
+          chmod 777 cams/out cams/models
+          docker run --rm -v "$PWD/cams/models:/models" --entrypoint python rawglow:test \
+            -m rawglow models download /models
+      - name: Finish every sample
+        run: |
+          set -uo pipefail
+          docker run --rm -v "$PWD/cams/raw:/in:ro" -v "$PWD/cams/out:/out" \
+            -v "$PWD/cams/models:/models:ro" rawglow:test look /in /out --models /models \
+            --cpu-budget 4 2>&1 | tee cams/log.txt || true
+      - name: Report
+        run: python3 .github/scripts/camera_report.py cams/log.txt cams/out/jobs .github/cameras/samples.txt | tee -a "$GITHUB_STEP_SUMMARY"
