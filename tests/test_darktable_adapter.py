@@ -174,3 +174,16 @@ def test_isolated_copy_failure_preserves_existing_output(tmp_path: Path, monkeyp
     assert output.read_bytes() == b"previous output"
     assert not list(tmp_path.glob(".darktable-export-*"))
     assert not list(tmp_path.glob(".portrait.*.tif"))
+
+
+def test_windows_output_path_uses_forward_slashes(monkeypatch) -> None:
+    # darktable-cli treats backslashes in the output template as escapes.
+    from pathlib import PureWindowsPath
+
+    import rawglow.darktable as dt
+
+    monkeypatch.setattr(dt.os, "name", "nt")
+    monkeypatch.setattr(dt, "Path", PureWindowsPath)
+    command = dt.build_export_command(PureWindowsPath(r"D:\in\a.ARW"),
+                                      PureWindowsPath(r"D:\a\_temp\out.tif"))
+    assert r"D:/a/_temp/out.tif" in command

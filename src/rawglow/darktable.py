@@ -73,7 +73,9 @@ def build_export_command(
     command = [opts.binary, str(source)]
     if xmp is not None:
         command.append(str(xmp))
-    command.append(str(destination))
+    # darktable-cli expands the output name as a variable template, in which a
+    # backslash is an escape: on Windows pass the forward-slash form it accepts.
+    command.append(Path(destination).as_posix() if os.name == "nt" else str(destination))
     if opts.width is not None:
         command.extend(["--width", str(opts.width)])
     if opts.height is not None:
