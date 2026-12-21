@@ -15,6 +15,10 @@ import pytest
 
 from rawglow import frontend_install as fi
 
+import sys as _sys
+
+pytestmark = pytest.mark.skipif(_sys.platform == "win32", reason="the pinned AppImage install is Linux-only; Windows uses darktable-cli.exe")
+
 FAKE_APPIMAGE = b"""#!/bin/sh
 [ "$1" = "--appimage-extract" ] || exit 64
 mkdir -p squashfs-root/usr/bin

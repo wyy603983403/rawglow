@@ -1,3 +1,4 @@
+import sys
 """Real TIFF/PNG fixtures and actual resume/upload orchestration, no GPU claims."""
 
 import hashlib
@@ -424,6 +425,7 @@ def _dependency_lock(tmp_path, monkeypatch):
     return path, record, installed
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="AppImage install is Linux-only")
 def test_pinned_frontend_and_lock_status_enter_job_identity(rig, tmp_path, monkeypatch):
     wrapper, record = _pinned_install(tmp_path, monkeypatch)
     raw(rig)
@@ -447,6 +449,7 @@ def test_pinned_frontend_and_lock_status_enter_job_identity(rig, tmp_path, monke
                        "preinstalled_unverified"]
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="AppImage install is Linux-only")
 def test_frontend_drift_during_batch_never_publishes_completion(rig, tmp_path, monkeypatch):
     wrapper, record = _pinned_install(tmp_path, monkeypatch)
     raw(rig)
