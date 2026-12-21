@@ -1,0 +1,25 @@
+# Private review set: people photographed on many cameras and phones, from discuss.pixls.us
+# PlayRaw threads. Licences vary (mostly CC BY-SA 4.0, some BY-NC-SA or unstated): these are
+# for internal evaluation only and their renders are never published or committed.
+# name|sha256|url|photographer|source thread
+sony-14077.ARW|3c4141424ae2a296f050a2ba34581c93eba5dcec9f3573e529c44362cbce9dd5|https://discuss.pixls.us/uploads/short-url/d3JuA2OONxBY9ssM104GkbfZzmJ.ARW|fwolny|https://discuss.pixls.us/t/14077
+sony-54881.ARW|0a0775e6f803329341b954fd4d0ed08d6cc71b3b226c34d0218865761e31f0d8|https://discuss.pixls.us/uploads/short-url/3FNjEQYshbhxgSk8GmWDy0pwwW5.ARW|pu.photograph|https://discuss.pixls.us/t/54881
+sony-54329.ARW|dd5c2d43dda3aca84db1420e9ad403904d737e498e45da6f7904487d45839044|https://discuss.pixls.us/uploads/short-url/fvSUwztV1q8xT54QDDrc3nIbHmr.ARW|pu.photograph|https://discuss.pixls.us/t/54329
+sony-55833.ARW|3282a71c529a537ad34ba88e99d7c07214140c540db22766016b12f63e8cb34c|https://discuss.pixls.us/uploads/short-url/kebe8hcoxgKeZKA6BBhhuxAycyH.ARW|mino|https://discuss.pixls.us/t/55833
+canon-31752.CR2|fe8a82c93b09a226c17fe4ca512cb3f93be5d2301740a41e9a97e3b6ec0b4dd8|https://discuss.pixls.us/uploads/short-url/fMS9of0c2nA82n4MiM5z2keP3Vc.cr2|Cantodea|https://discuss.pixls.us/t/31752
+canon-12020.CR2|d76506110984d8af0e229afdfe1e825344da67d339b0e71828bd7dc9e81ea331|https://d2x313g9lpht1q.cloudfront.net/original/3X/b/7/b77c1f67d767f0a288a4e8f9e06fb4f72de26e29.CR2|gadolf|https://discuss.pixls.us/t/12020
+canon-62836.CR3|40b60fc4fb4df848713d015dd6bdd6bead11fff522e8f7e39609fbb170bc96c9|https://discuss.pixls.us/uploads/short-url/oqRLTY6o3oItrAagoOkaDNq63is.CR3|dark_photon|https://discuss.pixls.us/t/62836
+canon-43789.CR3|f6481ca2db09eacfdb0f912d3c03565db2aac936b27575e7d0cfcabe0085e965|https://discuss.pixls.us/uploads/short-url/xy4J9vkRngMFwCM6jDGwp5MX2gL.CR3|Paolo_Benvenuto|https://discuss.pixls.us/t/43789
+nikon-20538.NEF|7d74e7b354688cf6e51a8b1606a474edcd0a29006e093ced93e67de58debc114|https://discuss.pixls.us/uploads/short-url/pk2jtdF24R5ErKmS2I5WnjSY2YE.nef|zhopudey|https://discuss.pixls.us/t/20538
+nikon-61227.NEF|3b86ca1cb99687a76266010619ec9d21a945ffc0551ef550f9e74ac3396f8e77|https://discuss.pixls.us/uploads/short-url/bRVoXfAIyhlR8BxZ9FKAckbwU30.NEF|Fenny|https://discuss.pixls.us/t/61227
+nikon-24902.NEF|3dd19ba419b6dcca3fd86e4f7ca6c0c81ff35b0d6ea82cfe3b81f185d12b082c|https://discuss.pixls.us/uploads/short-url/iPIbD0AEXr6vauqtfwe1m6EGj2K.nef|gadolf|https://discuss.pixls.us/t/24902
+nikon-14566.NEF|485f0ab062923e5017d7c8227ee24e61c9782366f03a6302e6b74efffe32a8cc|https://discuss.pixls.us/uploads/short-url/qbqEfN6BDnDS5qf5PD7MTDaHL1o.NEF|Arahier|https://discuss.pixls.us/t/14566
+fuji-47265.RAF|a9e43a1c1fceda53fe64f8e10ef3e6e8d1120f68f06a0e0b8848a882e7e01743|https://discuss.pixls.us/uploads/short-url/rqfExJ7Dnr1yuzUWsoztIccNmcR.RAF|DanielLikesDT|https://discuss.pixls.us/t/47265
+fuji-54682.RAF|866e2f96111a0a500a8eaf42f6bce324ea234b4685dceb69413ec02117209ef4|https://discuss.pixls.us/uploads/short-url/b65fmpzQUnE2JoARSrYYo5vmxs.raf|DanielLikesDT|https://discuss.pixls.us/t/54682
+panasonic-26313.RW2|b7e2b98087133bb3091e3203260ee17749ea20c41a3965d72add64510ecbf39c|https://discuss.pixls.us/uploads/short-url/dWrWOI88qiOi6EUdgrQK4fLxplC.RW2|Jragon|https://discuss.pixls.us/t/26313
+panasonic-59830.RW2|655e68e01ae1b7bead00e6390fa713646a3558c3bd2b0011693605a95ad17c27|https://discuss.pixls.us/uploads/short-url/A1k8Dzybt4punZqkoH7BbZmSjmY.RW2|dominik|https://discuss.pixls.us/t/59830
+panasonic-42999.RW2|cd391afb791e4fa2970f07b90abb4d584a7a92f1a752345426f2ba162b88db94|https://discuss.pixls.us/uploads/short-url/jM1DjUMDWHd2eeQGjveDpugFVEe.RW2|PD1|https://discuss.pixls.us/t/42999
+olympus-33540.ORF|7b4cc05a958acd8e10a161d1b2faf6cae9d25a37de28550b0680b34c14c38217|https://discuss.pixls.us/uploads/short-url/yFFZBk6UDEpdd8cVjuq4l4JeHJW.ORF|jorismak|https://discuss.pixls.us/t/33540
+iphone-30909.DNG|0ff93148439fd713850d5af1a6ac24c0324d796b9e4497a562dd7cd09dc2781c|https://discuss.pixls.us/uploads/short-url/jd8hghg9ULCJlvnnpJnDGeClWap.DNG|anon43125638|https://discuss.pixls.us/t/30909
+iphone-51031.DNG|118a896e8bb06b30f5136bd27812d996af49fe99b8b9d8ff99e8e831c09d0eae|https://discuss.pixls.us/uploads/short-url/2qHfSVNkD2gMZz6j1SRrNfjViIH.DNG|Tim|https://discuss.pixls.us/t/51031
+pixel-25845.DNG|d971b17e37d499abfdf4fb9e1f6f9794cf21160c9ba17a4f1840da6eee58ada1|https://discuss.pixls.us/uploads/short-url/bzUXn2QQF5cJ3xSQl9d2SbGX0Ir.dng|agriggio|https://discuss.pixls.us/t/25845

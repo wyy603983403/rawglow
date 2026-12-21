@@ -1,12 +1,22 @@
 name: Showcase
 
-# Renders the README before/after images from .github/showcase/samples.txt and
-# uploads them as a workflow artifact. Nothing is committed.
+# Renders before/after images from a sample list and uploads them as a workflow
+# artifact. Nothing is committed. The default list makes the README images; run it
+# by hand with .github/eval/portraits.txt and camera=true for the private review set
+# (camera JPEG | darktable default | RawGlow, plus each photo's image.json).
 on:
   pull_request:
-    paths: [".github/showcase/**", ".github/scripts/showcase_compose.py",
+    paths: [".github/showcase/**", ".github/eval/**", ".github/scripts/showcase_compose.py",
             ".github/workflows/showcase.yml"]
   workflow_dispatch:
+    inputs:
+      list:
+        description: Sample list (name|sha256|url|...)
+        default: .github/showcase/samples.txt
+      camera:
+        description: Add the embedded camera JPEG as the first column
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -14,7 +24,10 @@ permissions:
 jobs:
   render:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 180
+    env:
+      LIST: ${{ inputs.list || '.github/showcase/samples.txt' }}
+      CAMERA: ${{ inputs.camera && '1' || '' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Build image
@@ -23,8 +36,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p sc/raw sc/out sc/before sc/models sc/compare
-          grep -v '^#' .github/showcase/samples.txt | while IFS='|' read -r name sha url _; do
-            curl -fsSL --retry 3 -o "sc/raw/$name" "$url"
+          grep -v '^#' "$LIST" | while IFS='|' read -r name sha url _; do
+            curl -fsSL --retry 3 -A "rawglow-ci" -o "sc/raw/$name" "$url"
             echo "$sha  sc/raw/$name" | sha256sum -c
           done
           chmod 777 sc/out sc/before sc/models
@@ -32,9 +45,11 @@ jobs:
             -m rawglow models download /models
       - name: RawGlow (default rich look)
         run: |
+          set -o pipefail
+          mkdir -p sc/compare
           docker run --rm -v "$PWD/sc/raw:/in:ro" -v "$PWD/sc/out:/out" \
             -v "$PWD/sc/models:/models:ro" rawglow:test look /in /out --models /models \
-            --cpu-budget 4
+            --cpu-budget 4 2>&1 | tee sc/look-log.txt || echo "::warning::look reported failures"
       - name: darktable default render
         run: |
           set -euo pipefail
@@ -44,22 +59,46 @@ jobs:
               --entrypoint sh rawglow:test -c \
               'cli=$(find /opt/darktable -maxdepth 2 -type f -name darktable-cli | head -n 1);
                d=$(mktemp -d); "$cli" "/in/$1" "/before/${1%.*}.jpg" --core --configdir "$d/c" \
-                 --cachedir "$d/k" --conf write_sidecar_files=never' _ "$name"
+                 --cachedir "$d/k" --conf write_sidecar_files=never' _ "$name" \
+              || echo "::warning::darktable default failed for $name"
           done
+      - name: Camera JPEG
+        if: env.CAMERA == '1'
+        run: |
+          docker run --rm -v "$PWD/sc/raw:/in:ro" -v "$PWD/sc/before:/before" \
+            --entrypoint python rawglow:test -c '
+          import sys
+          from pathlib import Path
+          from PIL import Image
+          from rawglow.clothing_colour import embedded_camera_jpeg
+          for raw in sorted(Path("/in").iterdir()):
+              try:
+                  rgb = embedded_camera_jpeg("exiftool", raw)
+              except Exception as exc:
+                  print(f"{raw.name}: no camera JPEG ({exc})", file=sys.stderr)
+                  continue
+              Image.fromarray(rgb).save(f"/before/{raw.stem}.camera.png")
+              print(raw.name, rgb.shape)
+          '
       - name: Compose
         run: |
           set -euo pipefail
           pip install --quiet "pillow>=10,<12" "tifffile>=2024.1" "numpy<3"
+          mkdir -p sc/compare/json
           for b in sc/before/*.jpg; do
             stem=$(basename "$b" .jpg)
-            record=$(grep -rl --include=image.json "/${stem}\." sc/out/jobs | head -n 1)
-            test -n "$record"
+            record=$(grep -rl --include=image.json "/${stem}\." sc/out/jobs | head -n 1 || true)
+            if [ -z "$record" ]; then echo "::warning::$stem has no RawGlow master"; continue; fi
+            cp "$record" "sc/compare/json/$stem.json"
             master="$(dirname "$record")/image.tif"
-            python3 .github/scripts/showcase_compose.py "$b" "$master" "sc/compare/showcase-$stem.jpg"
+            columns=("$b" "$master")
+            if [ -f "sc/before/$stem.camera.png" ]; then columns=("sc/before/$stem.camera.png" "${columns[@]}"); fi
+            python3 .github/scripts/showcase_compose.py "sc/compare/showcase-$stem.jpg" "${columns[@]}"
           done
+          cp sc/look-log.txt sc/compare/ 2>/dev/null || true
           ls -l sc/compare
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: showcase
           path: sc/compare
-          retention-days: 14
+          retention-days: ${{ env.CAMERA == '1' && 1 || 14 }}
