@@ -1,0 +1,29 @@
+name: Debug iPhone ProRAW
+
+on:
+  pull_request:
+    paths: [".github/workflows/debug-iphone.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: docker build -t rawglow:test .
+      - name: Probe
+        run: |
+          set -x
+          mkdir -p p && chmod 777 p
+          curl -fsSL -o p/iphone.DNG "https://raw.pixls.us/getfile.php/4264/nice/Apple%20-%20iPhone%2012%20Pro%20-%208bit%20%284%3A3%29.DNG"
+          docker run --rm -v "$PWD/p:/p" --entrypoint sh rawglow:test -c '
+            exiftool -G1 -s -IFD0:all -SubIFD:all -ExifIFD:ISO -Compression -PhotometricInterpretation -BitsPerSample -SamplesPerPixel /p/iphone.DNG | head -80
+            cli=$(find /opt/darktable -maxdepth 2 -type f -name darktable-cli)
+            for size in 32 0; do
+              echo "=== plain export width=$size"
+              $cli /p/iphone.DNG /p/out-$size.tif --width $size --height $size --core --library :memory: --disable-opencl --conf plugins/imageio/format/tiff/bpp=16 -d imageio -d verbose 2>&1 | grep -v "defaults reloaded\|successfully loaded\|^WRONG\|^ok" | tail -60
+              ls -l /p/out-$size.tif
+            done'
