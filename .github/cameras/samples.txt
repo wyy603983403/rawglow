@@ -1,5 +1,5 @@
 # One CC0 (public domain) sample per camera family, from https://raw.pixls.us/
-# name|sha256|url[]
+# name|sha256|url[|known-unsupported]
 sony-a7m3.ARW|250784580ea527442c09004417bb0eead484f2bf3ee8f9121a776ac65bb50d0f|https://raw.pixls.us/getfile.php/2414/nice/Sony%20-%20ILCE-7M3%20-%2014bit%2014bit%20compressed%20%283%3A2%29.ARW
 canon-5d4.CR2|02b23f9cc6dc4c99fb39aa4d1f65ac227804d06461ac1bd0f842aa2f3beb8fe4|https://raw.pixls.us/getfile.php/983/nice/Canon%20-%20EOS%205D%20Mark%20IV%20-%20RAW%20%283%3A2%29.CR2
 canon-r6.CR3|81fab349ae9080fd0172583b7fd5ea36806e95ffa434909d2ccc6527dde34ee6|https://raw.pixls.us/getfile.php/4662/nice/Canon%20-%20EOS%20R6%20-%203%3A2.CR3
