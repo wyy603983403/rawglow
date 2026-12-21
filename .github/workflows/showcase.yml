@@ -80,6 +80,14 @@ jobs:
               Image.fromarray(rgb).save(f"/before/{raw.stem}.camera.png")
               print(raw.name, rgb.shape)
           '
+      - name: Camera alignment diagnostics
+        if: env.CAMERA == '1'
+        run: |
+          mkdir -p sc/compare && chmod 777 sc/compare
+          docker run --rm -v "$PWD/sc/raw:/in:ro" -v "$PWD/sc/out:/out:ro" -v "$PWD/sc/compare:/report" \
+            -v "$PWD/.github/scripts:/scripts:ro" --entrypoint python rawglow:test \
+            /scripts/align_diag.py /in /out/jobs /report/alignment.json \
+            || echo "::warning::alignment diagnostics failed"
       - name: Compose
         run: |
           set -euo pipefail
