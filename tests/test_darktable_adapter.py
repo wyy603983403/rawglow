@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import subprocess
+import os
 from pathlib import Path
 
 import pytest
@@ -24,7 +25,8 @@ def test_build_command_uses_argv_and_memory_library(tmp_path: Path) -> None:
         options=ExportOptions(style="natural portrait", width=2048),
     )
     assert isinstance(command, list)
-    assert command[:4] == ["darktable-cli", str(source), str(xmp), str(output)]
+    expected_output = output.as_posix() if os.name == "nt" else str(output)
+    assert command[:4] == ["darktable-cli", str(source), str(xmp), expected_output]
     assert command[-3:] == ["--core", "--library", ":memory:"]
     assert "natural portrait" in command
 
@@ -174,3 +176,16 @@ def test_isolated_copy_failure_preserves_existing_output(tmp_path: Path, monkeyp
     assert output.read_bytes() == b"previous output"
     assert not list(tmp_path.glob(".darktable-export-*"))
     assert not list(tmp_path.glob(".portrait.*.tif"))
+
+
+def test_windows_output_path_uses_forward_slashes(monkeypatch) -> None:
+    # darktable-cli treats backslashes in the output template as escapes.
+    from pathlib import PureWindowsPath
+
+    import rawglow.darktable as dt
+
+    monkeypatch.setattr(dt.os, "name", "nt")
+    monkeypatch.setattr(dt, "Path", PureWindowsPath)
+    command = dt.build_export_command(PureWindowsPath(r"D:\in\a.ARW"),
+                                      PureWindowsPath(r"D:\a\_temp\out.tif"))
+    assert r"D:/a/_temp/out.tif" in command

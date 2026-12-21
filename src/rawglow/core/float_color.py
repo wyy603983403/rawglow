@@ -21,6 +21,15 @@ def srgb_profile_bytes():
     return validate_rgb_profile(ImageCms.ImageCmsProfile(ImageCms.createProfile('sRGB')).tobytes())
 
 
+def _python_lcms2():
+    """python-lcms2's low-level module: Little CMS for hosts without an exported C ABI."""
+    try:
+        from lcms2 import _lcms2
+    except ImportError:
+        return None
+    return _lcms2 if _lcms2.get_version() >= 2090 else None
+
+
 def _library():
     """Installed LCMS, or Pillow's exported bundled ABI; no u8 fallback."""
     try:
@@ -98,6 +107,13 @@ def _darktable_srgb_reference():
     establish the whole curve, not just endpoints/a fitted gamma/tolerance.
     The reference is not assigned to output pixels; actual source ICC stays.
     """
+    module = _python_lcms2() if _ctypes_unavailable() else None
+    if module is not None:
+        handle = module.profile_create_rgb(
+            (.31271, .32902, 1.), ((.64, .33, 1.), (.30, .60, 1.), (.15, .06, 1.)),
+            [(4, (2.4, 1/1.055, .055/1.055, 1/12.92, .04045))] * 3)
+        module.profile_set_header(handle, version=2.4)
+        return validate_rgb_profile(module.profile_to_bytes(handle))
     lib = _library()
     signatures = {
         'cmsBuildParametricToneCurve': ([ct.c_void_p, ct.c_int, ct.POINTER(ct.c_double)], ct.c_void_p),
@@ -199,6 +215,9 @@ def convert_rgb_float(rgb, source_profile, destination_profile):
     if (not isinstance(rgb, np.ndarray) or rgb.dtype != np.float32
             or rgb.ndim != 3 or rgb.shape[2] != 3 or not rgb.size):
         raise ValueError('nonempty float32 HxWx3 RGB required')
+    module = _python_lcms2() if _ctypes_unavailable() else None
+    if module is not None:
+        return _convert_with_python_lcms2(module, rgb, source_profile, destination_profile)
     lib = _library()
     output = np.empty(rgb.shape, np.float32)
     with ExitStack() as stack:
@@ -233,6 +252,45 @@ def convert_rgb_float(rgb, source_profile, destination_profile):
             if not np.isfinite(target).all():
                 raise RuntimeError('non-finite ICC conversion result')
     return output, {'engine': 'Little CMS', 'encoded_version': lib.cmsGetEncodedCMMversion(),
+                    'format': 'RGB float32', 'intent': 'relative_colorimetric',
+                    'black_point_compensation': False, 'preoptimized_clut': False,
+                    'u8_intermediate': False, 'clipped': False}
+
+
+@lru_cache(maxsize=1)
+def _ctypes_unavailable():
+    """True when no exported Little CMS C ABI can be loaded (e.g. Windows wheels)."""
+    try:
+        _library()
+    except RuntimeError:
+        return True
+    return False
+
+
+def _convert_with_python_lcms2(module, rgb, source_profile, destination_profile):
+    """Same relative-colorimetric float32 transform through python-lcms2's binding."""
+    profiles = []
+    for profile, direction in ((source_profile, 0), (destination_profile, 1)):
+        try:
+            handle = module.profile_open(profile)
+        except ValueError as error:
+            raise ValueError('Little CMS rejected RGB ICC') from error
+        if not module.profile_is_intent_supported(handle, 1, direction):
+            raise ValueError('ICC does not support relative-colorimetric conversion')
+        profiles.append(handle)
+    transform = module.transform_create(profiles[0], profiles[1], TYPE_RGB_FLT, TYPE_RGB_FLT,
+                                        1, 0x0040 | 0x0100)
+    output = np.empty(rgb.shape, np.float32)
+    for top in range(0, rgb.shape[0], 64):
+        strip = np.ascontiguousarray(rgb[top:top + 64])
+        if not np.isfinite(strip).all():
+            raise ValueError('non-finite ICC input')
+        target = np.empty(strip.shape, np.float32)
+        module.transform_apply(transform, strip, target)
+        if not np.isfinite(target).all():
+            raise RuntimeError('non-finite ICC conversion result')
+        output[top:top + 64] = target
+    return output, {'engine': 'Little CMS (python-lcms2)', 'encoded_version': module.get_version(),
                     'format': 'RGB float32', 'intent': 'relative_colorimetric',
                     'black_point_compensation': False, 'preoptimized_clut': False,
                     'u8_intermediate': False, 'clipped': False}

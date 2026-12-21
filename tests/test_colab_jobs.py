@@ -1,5 +1,6 @@
 """Real TIFF/PNG fixtures and actual resume/upload orchestration, no GPU claims."""
 
+import sys
 import hashlib
 import json
 from types import SimpleNamespace
@@ -424,6 +425,7 @@ def _dependency_lock(tmp_path, monkeypatch):
     return path, record, installed
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="AppImage install is Linux-only")
 def test_pinned_frontend_and_lock_status_enter_job_identity(rig, tmp_path, monkeypatch):
     wrapper, record = _pinned_install(tmp_path, monkeypatch)
     raw(rig)
@@ -447,6 +449,7 @@ def test_pinned_frontend_and_lock_status_enter_job_identity(rig, tmp_path, monke
                        "preinstalled_unverified"]
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="AppImage install is Linux-only")
 def test_frontend_drift_during_batch_never_publishes_completion(rig, tmp_path, monkeypatch):
     wrapper, record = _pinned_install(tmp_path, monkeypatch)
     raw(rig)
@@ -471,6 +474,7 @@ def test_claimed_hash_lock_without_actual_lock_is_refused_before_export(rig):
     assert rig.exported == [] and rig.uploaded == []
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="the Colab dependency lock targets Linux")
 def test_dependency_version_changed_between_install_and_batch_is_refused(rig, tmp_path, monkeypatch):
     raw(rig)
     _, record, installed = _dependency_lock(tmp_path, monkeypatch)
@@ -480,6 +484,7 @@ def test_dependency_version_changed_between_install_and_batch_is_refused(rig, tm
     assert rig.exported == [] and rig.uploaded == []
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="the Colab dependency lock targets Linux")
 @pytest.mark.parametrize("change", ["lock", "installed"])
 def test_dependency_drift_during_upload_prevents_completion(rig, tmp_path, monkeypatch, change):
     raw(rig)

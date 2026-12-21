@@ -96,7 +96,7 @@ def test_missing_lock_stops_unless_explicitly_unlocked(tmp_path):
 
 def test_locked_install_uses_require_hashes_and_verifies_versions(tmp_path):
     path = tmp_path / LOCK_NAME
-    path.write_text(LOCK)
+    path.write_bytes(LOCK.encode())  # no CRLF translation on Windows
     ran = []
     record = dl.prepare_dependencies(path, runner=lambda cmd, **k: ran.append(cmd),
                                      python=(3, 12), machine="x86_64",
