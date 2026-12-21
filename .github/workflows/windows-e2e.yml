@@ -1,0 +1,73 @@
+name: Windows end-to-end
+
+on:
+  pull_request:
+    paths: ["src/**", "requirements/**", ".github/workflows/windows-e2e.yml"]
+  push:
+    branches: [main]
+    paths: ["src/**", "requirements/**", ".github/workflows/windows-e2e.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  look:
+    name: look on Windows with the official darktable installer
+    runs-on: windows-2022
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - name: Install darktable 5.6.2 (official Windows installer, SHA-256 pinned)
+        run: |
+          set -euxo pipefail
+          curl -fsSL -o dt.exe https://github.com/darktable-org/darktable/releases/download/release-5.6.2/darktable-5.6.2-win64.exe
+          echo "7f7a1eabcd0a1b548dcfacac842c8203fc85a4175697fb09f90bb891c8931edd  dt.exe" | sha256sum -c
+          ./dt.exe /S '/D=C:\darktable'
+          for i in $(seq 1 60); do [ -f /c/darktable/bin/darktable-cli.exe ] && break; sleep 5; done
+          echo "C:\\darktable\\bin" >> "$GITHUB_PATH"
+          rm dt.exe
+      - name: Install ExifTool and Python dependencies
+        run: |
+          set -euxo pipefail
+          choco install exiftool -y --no-progress
+          python -m pip install --disable-pip-version-check -r requirements/runtime.txt
+          python -m pip install --disable-pip-version-check --index-url https://download.pytorch.org/whl/cpu "torch>=2.4,<3" "torchvision<1"
+          python -m pip install --disable-pip-version-check "transformers==4.57.3" "scipy>=1.11,<2"
+      - name: Doctor
+        env:
+          PYTHONPATH: src
+        run: |
+          darktable-cli.exe --version | head -3
+          exiftool -ver
+          python -m rawglow doctor
+      - name: End-to-end look on a public-domain RAW
+        env:
+          PYTHONPATH: src
+        run: |
+          set -euxo pipefail
+          E2E="$RUNNER_TEMP/e2e"
+          mkdir -p "$E2E/raw" "$E2E/out" "$E2E/models"
+          # Sony ILCE-7M3 sample from raw.pixls.us, CC0 public domain.
+          curl -fsSL -o "$E2E/raw/sony.ARW" \
+            "https://raw.pixls.us/getfile.php/2414/nice/Sony%20-%20ILCE-7M3%20-%2014bit%2014bit%20compressed%20(3:2).ARW"
+          echo "250784580ea527442c09004417bb0eead484f2bf3ee8f9121a776ac65bb50d0f  $E2E/raw/sony.ARW" | sha256sum -c
+          python -m rawglow models download "$E2E/models"
+          python -m rawglow look "$E2E/raw" "$E2E/out" --models "$E2E/models" --cpu-budget 4 | tee "$E2E/report.json"
+          python - "$E2E" <<'PY'
+          import json, pathlib, sys
+          root = pathlib.Path(sys.argv[1])
+          lines = (root / "report.json").read_text().splitlines()
+          start = max(i for i, line in enumerate(lines) if line == "{")
+          report = json.loads("\n".join(lines[start:]))
+          assert report["failed"] == [] and len(report["completed"]) == 1, report
+          tifs = list((root / "out" / "jobs").rglob("*.tif"))
+          assert tifs, "no TIFF master written"
+          print("Windows end-to-end ok:", [(t.name, t.stat().st_size) for t in tifs])
+          PY
