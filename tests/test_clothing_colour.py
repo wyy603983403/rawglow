@@ -22,6 +22,55 @@ def test_camera_alignment_recovers_moved_landmarks():
     assert record["inliers"] >= 20
 
 
+def _scene(seed=84, shape=(860, 1180)):
+    texture = np.random.default_rng(seed).integers(0, 256, shape, dtype=np.uint8)
+    return np.repeat(cv2.GaussianBlur(texture, (7, 7), 0)[..., None], 3, axis=-1)
+
+
+def _register(scene, camera_from_master, camera_size):
+    """Camera = master resampled by `camera_from_master`; returns master, camera."""
+    camera = cv2.warpAffine(scene, camera_from_master, camera_size, flags=cv2.INTER_AREA)
+    return scene.astype(np.uint16) * 257, camera
+
+
+def _check(warp, camera_from_master, master_shape, tolerance):
+    """Master points sent to the camera and back by `warp` land where they started."""
+    h, w = master_shape[:2]
+    points = np.float64([[x, y] for x in (.3 * w, .5 * w, .7 * w) for y in (.4 * h, .5 * h, .6 * h)])
+    in_camera = points @ camera_from_master[:, :2].T + camera_from_master[:, 2]
+    back = in_camera @ np.asarray(warp)[:, :2].T + np.asarray(warp)[:, 2]
+    np.testing.assert_allclose(back, points, atol=tolerance)
+
+
+def test_camera_alignment_accepts_a_slightly_wider_small_preview():
+    scene = _scene()
+    # The preview shows 5% more of the scene and is only 640 px wide.
+    s = 640 / 1180 / 1.05
+    camera_from_master = np.float64([[s, 0, 320 - s * 590], [0, s, 217 - s * 430]])
+    master, camera = _register(scene, camera_from_master, (640, 434))
+    warp, record = colour.align_camera(camera, master)
+    _check(warp, camera_from_master, master.shape, tolerance=2.5)
+    assert record["coverage"] > .85
+
+
+def test_camera_alignment_accepts_a_16_9_preview_of_a_3_2_master():
+    scene = _scene()
+    s = 1600 / 1180
+    camera_from_master = np.float64([[s, 0, 0], [0, s, -s * (860 - 1180 * 9 / 16) / 2]])
+    master, camera = _register(scene, camera_from_master, (1600, 900))
+    warp, record = colour.align_camera(camera, master)
+    _check(warp, camera_from_master, master.shape, tolerance=1.5)
+    assert .75 < record["coverage"] < .9
+    _, valid = colour.camera_rgb_strip(camera, warp, 1180, 0, 860)
+    assert valid[430].all() and not valid[0].any() and not valid[-1].any()
+
+
+def test_camera_alignment_rejects_a_different_scene():
+    master = _scene(1).astype(np.uint16) * 257
+    with pytest.raises(colour.AlignmentError):
+        colour.align_camera(_scene(2), master)
+
+
 def test_mismatched_camera_leaves_n3b_master_exactly_unchanged():
     master = np.full((128, 192, 3), 23000, np.uint16)
     original = master.tobytes()
