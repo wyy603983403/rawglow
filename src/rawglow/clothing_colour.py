@@ -77,17 +77,28 @@ def _resize_matrix(source, destination):
     return np.array(((sx, 0, (sx - 1) / 2), (0, sy, (sy - 1) / 2), (0, 0, 1)))
 
 
+# The camera preview may frame the scene a little differently from darktable's
+# master (in-camera distortion correction, 16:9 previews of a 3:2 frame) and is
+# often small (640 px). A clean similarity fit within these bounds is accepted;
+# master pixels outside the preview's footprint are marked invalid downstream.
+MAX_SCALE_DIFF = 0.12
+MAX_ROTATION = 0.01
+MIN_COVERAGE = 0.75
+
+
 def align_camera(camera, master):
     """Register camera coordinates to the 16-bit master using robust landmarks."""
     h, w = master.shape[:2]
     ch, cw = camera.shape[:2]
-    if abs(w * ch / (h * cw) - 1) > .01:
-        raise AlignmentError("camera JPEG and master have different aspect ratios")
     scale = min(1, 1000 / max(h, w))
     size = (max(2, round(w * scale)), max(2, round(h * scale)))
+    # The camera keeps its own aspect ratio, at the master grid's long edge.
+    k = max(size) / max(cw, ch)
+    camera_size = (max(2, round(cw * k)), max(2, round(ch * k)))
     sift = cv2.SIFT_create(nfeatures=3200)
     try:
-        camera_gray = cv2.resize(cv2.cvtColor(camera, cv2.COLOR_RGB2GRAY), size, interpolation=cv2.INTER_AREA)
+        camera_gray = cv2.resize(cv2.cvtColor(camera, cv2.COLOR_RGB2GRAY), camera_size,
+                                 interpolation=cv2.INTER_AREA if k < 1 else cv2.INTER_LINEAR)
         master_gray = cv2.resize(cv2.cvtColor((master >> 8).astype(np.uint8), cv2.COLOR_RGB2GRAY),
                                  size, interpolation=cv2.INTER_AREA)
         ka, da = sift.detectAndCompute(camera_gray, None)
@@ -100,17 +111,28 @@ def align_camera(camera, master):
             raise AlignmentError("too few matching camera JPEG landmarks")
         a = np.float32([ka[m.queryIdx].pt for m in good])
         b = np.float32([kb[m.trainIdx].pt for m in good])
-        affine, inliers = cv2.estimateAffinePartial2D(a, b, ransacReprojThreshold=2)
+        # One preview pixel spans k grid pixels; allow 1.5 of them of JPEG blur.
+        affine, inliers = cv2.estimateAffinePartial2D(a, b, ransacReprojThreshold=max(2.0, 1.5 * k))
     except cv2.error as exc:
         raise AlignmentError("camera JPEG registration could not be computed") from exc
     count = int(inliers.sum()) if inliers is not None else 0
-    if (affine is None or count < 20 or count / len(good) < .65
-            or np.max(np.abs(affine[:, :2] - np.eye(2))) > .03
-            or np.max(np.abs(affine[:, 2])) > max(size) * .04):
+    if affine is None or count < 20 or count / len(good) < .65:
         raise AlignmentError("camera JPEG landmarks do not agree with the master geometry")
+    fit_scale = float(np.hypot(affine[0, 0], affine[1, 0]))
+    rotation = float(abs(np.arctan2(affine[1, 0], affine[0, 0])))
+    if abs(fit_scale - 1) > MAX_SCALE_DIFF or rotation > MAX_ROTATION:
+        raise AlignmentError("camera JPEG framing differs too much from the master")
+    corners = np.float64([[0, 0], [camera_size[0], 0], [0, camera_size[1]], [camera_size[0], camera_size[1]]])
+    mapped = corners @ affine[:, :2].T + affine[:, 2]
+    x0, y0 = np.maximum(mapped.min(axis=0), 0)
+    x1, y1 = np.minimum(mapped.max(axis=0), size)
+    coverage = max(0.0, x1 - x0) * max(0.0, y1 - y0) / (size[0] * size[1])
+    if coverage < MIN_COVERAGE:
+        raise AlignmentError("camera JPEG covers too little of the master")
     fit = np.vstack((affine, (0, 0, 1)))
-    warp = _resize_matrix(size, (w, h)) @ fit @ _resize_matrix((cw, ch), size)
-    return warp[:2], {"matches": len(good), "inliers": count, "camera_to_master": warp[:2].tolist()}
+    warp = _resize_matrix(size, (w, h)) @ fit @ _resize_matrix((cw, ch), camera_size)
+    return warp[:2], {"matches": len(good), "inliers": count, "scale": round(fit_scale, 4),
+                      "coverage": round(float(coverage), 4), "camera_to_master": warp[:2].tolist()}
 
 
 def oklab(rgb, levels):
