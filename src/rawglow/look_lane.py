@@ -124,7 +124,8 @@ def carry_metadata(tool, developed: Path, master: Path) -> dict:
         v, target.get(k), APEX_REL_TOLERANCE if k.split(":", 1)[-1] in APEX_TAGS
         else FLOAT_REL_TOLERANCE))
     if mismatched:
-        raise ValueError("EXIF/XMP not carried over: " + ", ".join(mismatched[:8]))
+        raise ValueError("EXIF/XMP not carried over: " + ", ".join(
+            f"{k} (source {source[k]!r}, master {target.get(k)!r})" for k in mismatched[:8]))
     rounded = sorted(k for k, v in compared.items() if v != target.get(k))
     return {"tool": "exiftool", "tags_compared": len(compared), "tags_matched": len(compared),
             "float_reencoded": rounded, "not_carried_raw_only": not_carried,

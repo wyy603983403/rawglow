@@ -178,6 +178,19 @@ def add_lens_to_library(library, metadata, *, vignette_only=False, prefer_embedd
             'runtime_method_directly_observed': False, 'quality_approved': False}
 
 
+def remove_lens_from_library(library):
+    """Undo :func:`add_lens_to_library`: drop the trailing lens history entry."""
+    with sqlite3.connect(Path(library).resolve(strict=True)) as db:
+        imgid, end = db.execute('select id, history_end from images').fetchone()
+        last = db.execute('select num, operation from history where imgid=? and num=?',
+                          (imgid, end - 1)).fetchone()
+        if last is None or last[1] != 'lens':
+            raise ValueError('trailing lens history entry expected')
+        db.execute('delete from history where imgid=? and num=?', (imgid, end - 1))
+        db.execute('update images set history_end=? where id=?', (end - 1, imgid))
+        db.commit()
+
+
 def export_lens_corrected(source, destination, *, options, timeout=None,
                           exporter=None, runner=None, profiled_denoise=None):
     """Initialize 32px privately, add lens10, then develop at native resolution.
@@ -255,13 +268,21 @@ def export_lens_corrected(source, destination, *, options, timeout=None,
                     'shape': list(before.shape), 'changed_pixel_count': changed,
                     'scope': '32px rendered effect; not individual calibration quality approval'}
                 if probe_audit['status'] != 'lens_executed_pixel_change_observed':
-                    raise LensCorrectionError('no_lens_calibration_effect_confirmed: '
-                                              + str(probe_audit['failure_reason']), audit)
+                    # No usable calibration (lens missing from Lensfun or no measurable
+                    # effect): develop without lens correction and say so in the audit.
+                    remove_lens_from_library(library)
+                    audit.update(status='not_corrected', lens_applied=False,
+                                 failure_reason='no_lens_calibration_effect_confirmed: '
+                                 + str(probe_audit['failure_reason']))
             if profiled_denoise is not None:
                 from . import native_profiled_denoise
 
                 native_profiled_denoise.insert_history(library, profiled_denoise)
             render(destination)
+            if audit.get('lens_applied') is False:
+                if profiled_denoise is not None:
+                    audit['profiled_denoise'] = native_profiled_denoise.verify_export(logs['native'])
+                return audit
             audit = lens_export_audit(logs['native'], audit)
             if not audit['status'].startswith('lens_executed'):
                 raise LensCorrectionError(str(audit['failure_reason']), audit)
