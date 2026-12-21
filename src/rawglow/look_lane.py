@@ -87,8 +87,9 @@ class ExifTool:
         # -all:all keeps every tag in its original group; -unsafe includes InteropIFD and
         # similar. The XMP packet is then copied as one block, byte for byte, because
         # Darktable's own XMP namespace (its history) is not writable tag by tag.
+        # -n copies raw values: print conversion would round f/2.828 to 2.8 and 1/23.8 s to 1/24.
         for tags in (["-all:all", "-unsafe", "--icc_profile:all"], ["-xmp"]):
-            subprocess.run([self.binary, "-q", "-m", "-overwrite_original", "-TagsFromFile",
+            subprocess.run([self.binary, "-q", "-m", "-n", "-overwrite_original", "-TagsFromFile",
                             str(source), *tags, str(target)], check=True, capture_output=True)
 
     def xmp_packet(self, path) -> bytes:
