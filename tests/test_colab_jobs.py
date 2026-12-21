@@ -474,6 +474,7 @@ def test_claimed_hash_lock_without_actual_lock_is_refused_before_export(rig):
     assert rig.exported == [] and rig.uploaded == []
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="the Colab dependency lock targets Linux")
 def test_dependency_version_changed_between_install_and_batch_is_refused(rig, tmp_path, monkeypatch):
     raw(rig)
     _, record, installed = _dependency_lock(tmp_path, monkeypatch)
@@ -483,6 +484,7 @@ def test_dependency_version_changed_between_install_and_batch_is_refused(rig, tm
     assert rig.exported == [] and rig.uploaded == []
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="the Colab dependency lock targets Linux")
 @pytest.mark.parametrize("change", ["lock", "installed"])
 def test_dependency_drift_during_upload_prevents_completion(rig, tmp_path, monkeypatch, change):
     raw(rig)
