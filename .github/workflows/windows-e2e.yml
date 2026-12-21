@@ -55,7 +55,17 @@ jobs:
           exiftool -ver
           python -m rawglow doctor
           git status --porcelain --ignored
-      - name: End-to-end look on a public-domain RAW
+      - name: Probe darktable-cli directly
+        timeout-minutes: 10
+        run: |
+          set -x
+          P="$RUNNER_TEMP/probe"; mkdir -p "$P"
+          curl -fsSL -o "$P/sony.ARW" "https://raw.pixls.us/getfile.php/2414/nice/Sony%20-%20ILCE-7M3%20-%2014bit%2014bit%20compressed%20(3:2).ARW"
+          W=$(cygpath -w "$P")
+          time darktable-cli.exe "$W\\sony.ARW" "$W\\out-a.tif" --width 32 --height 32 --core --library :memory: --disable-opencl --configdir "$W\\cfg" --cachedir "$W\\cache" -d common 2>&1 | tail -30; echo "exit ${PIPESTATUS[0]}"
+          time darktable-cli.exe "$W\\sony.ARW" "$W\\.out-b.tif" --width 32 --height 32 --core --library :memory: --disable-opencl --configdir "$W\\cfg2" --cachedir "$W\\cache2" 2>&1 | tail -5; echo "exit ${PIPESTATUS[0]}"
+          ls -la "$P"; ls "$P/cfg" | head; find "$P" -name "*.tif"
+          cat "$P/cfg/"*.log 2>/dev/null | tail -20; ls "$LOCALAPPDATA/darktable" 2>/dev/null | head
         timeout-minutes: 45
         env:
           PYTHONPATH: src
