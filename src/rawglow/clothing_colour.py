@@ -1,0 +1,203 @@
+"""Limit the rich look's clothing chroma using the registered camera JPEG."""
+from __future__ import annotations
+
+import io
+import subprocess
+
+import cv2
+import numpy as np
+
+from .look import STRIP, _to_lab, _to_linear, srgb_decode, srgb_encode
+from .people_colour import camera_skin_pixels, face_region
+from .scene_sky import PERSON
+
+POLICY = "camera-jpeg-clothing-chroma-v1"
+VIVID_POLICY = "camera-jpeg-vivid-clothing-chroma-v1"
+CAMERA_CUTOFF = 0.06
+MAX_RATIO = 1.30
+VIVID_MAX_RATIO = 1.20
+
+
+class AlignmentError(ValueError):
+    """The photograph and its camera reference could not be matched safely."""
+
+
+def embedded_camera_jpeg(binary, raw_path):
+    """Read an oriented sRGB camera preview without changing the RAW."""
+    from PIL import Image, ImageCms, ImageOps
+
+    transforms = {2: Image.Transpose.FLIP_LEFT_RIGHT, 3: Image.Transpose.ROTATE_180,
+                  4: Image.Transpose.FLIP_TOP_BOTTOM, 5: Image.Transpose.TRANSPOSE,
+                  6: Image.Transpose.ROTATE_270, 7: Image.Transpose.TRANSVERSE, 8: Image.Transpose.ROTATE_90}
+    try:
+        for tag in ("-PreviewImage", "-JpgFromRaw"):
+            data = subprocess.run([binary, "-b", tag, str(raw_path)], check=True,
+                                  capture_output=True, timeout=30).stdout
+            if data:
+                break
+        if not data:
+            raise AlignmentError("RAW has no embedded camera JPEG")
+        with Image.open(io.BytesIO(data)) as image:
+            if image.format != "JPEG":
+                raise AlignmentError("embedded camera preview is not a JPEG")
+            embedded_orientation = image.getexif().get(274, 1)
+            icc = image.info.get("icc_profile")
+            rgb = ImageOps.exif_transpose(image).convert("RGB")
+        if embedded_orientation == 1:
+            orientation = subprocess.run([binary, "-s3", "-n", "-IFD0:Orientation", str(raw_path)],
+                                         check=True, capture_output=True, timeout=30).stdout.strip()
+            transform = transforms.get(int(orientation)) if orientation else None
+            if transform is not None:
+                rgb = rgb.transpose(transform)
+        if icc:
+            rgb = ImageCms.profileToProfile(rgb, ImageCms.ImageCmsProfile(io.BytesIO(icc)),
+                                            ImageCms.createProfile("sRGB"), outputMode="RGB")
+        return np.asarray(rgb)
+    except AlignmentError:
+        raise
+    except (subprocess.SubprocessError, ImageCms.PyCMSError, OSError, ValueError) as exc:
+        raise AlignmentError(f"embedded camera JPEG could not be read ({type(exc).__name__})") from exc
+
+def _resize_matrix(source, destination):
+    sx, sy = np.array(destination, dtype=np.float64) / source
+    return np.array(((sx, 0, (sx - 1) / 2), (0, sy, (sy - 1) / 2), (0, 0, 1)))
+
+
+def align_camera(camera, master):
+    """Register camera coordinates to the 16-bit master using robust landmarks."""
+    h, w = master.shape[:2]
+    ch, cw = camera.shape[:2]
+    if abs(w * ch / (h * cw) - 1) > .01:
+        raise AlignmentError("camera JPEG and master have different aspect ratios")
+    scale = min(1, 1000 / max(h, w))
+    size = (max(2, round(w * scale)), max(2, round(h * scale)))
+    sift = cv2.SIFT_create(nfeatures=3200)
+    try:
+        camera_gray = cv2.resize(cv2.cvtColor(camera, cv2.COLOR_RGB2GRAY), size, interpolation=cv2.INTER_AREA)
+        master_gray = cv2.resize(cv2.cvtColor((master >> 8).astype(np.uint8), cv2.COLOR_RGB2GRAY),
+                                 size, interpolation=cv2.INTER_AREA)
+        ka, da = sift.detectAndCompute(camera_gray, None)
+        kb, db = sift.detectAndCompute(master_gray, None)
+        if da is None or db is None or min(len(da), len(db)) < 20:
+            raise AlignmentError("too few alignment landmarks in the camera JPEG or master")
+        pairs = cv2.BFMatcher().knnMatch(da, db, k=2)
+        good = [a for a, b in pairs if a.distance < .7 * b.distance]
+        if len(good) < 20:
+            raise AlignmentError("too few matching camera JPEG landmarks")
+        a = np.float32([ka[m.queryIdx].pt for m in good])
+        b = np.float32([kb[m.trainIdx].pt for m in good])
+        affine, inliers = cv2.estimateAffinePartial2D(a, b, ransacReprojThreshold=2)
+    except cv2.error as exc:
+        raise AlignmentError("camera JPEG registration could not be computed") from exc
+    count = int(inliers.sum()) if inliers is not None else 0
+    if (affine is None or count < 20 or count / len(good) < .65
+            or np.max(np.abs(affine[:, :2] - np.eye(2))) > .03
+            or np.max(np.abs(affine[:, 2])) > max(size) * .04):
+        raise AlignmentError("camera JPEG landmarks do not agree with the master geometry")
+    fit = np.vstack((affine, (0, 0, 1)))
+    warp = _resize_matrix(size, (w, h)) @ fit @ _resize_matrix((cw, ch), size)
+    return warp[:2], {"matches": len(good), "inliers": count, "camera_to_master": warp[:2].tolist()}
+
+
+def oklab(rgb, levels):
+    return _to_lab(srgb_decode(rgb.astype(np.float32) / levels))
+
+
+def in_gamut_linear(lab):
+    """Reduce chroma at constant OKLab lightness and hue if a colour is out of gamut."""
+    linear = _to_linear(lab)
+    bad = ((linear < 0) | (linear > 1)).any(axis=1)
+    if bad.any():
+        trial = lab[bad]
+        chroma = trial[:, 1:].copy()
+        lower = np.zeros(len(trial), np.float32)
+        upper = np.ones(len(trial), np.float32)
+        for _ in range(12):
+            middle = (lower + upper) * 0.5
+            trial[:, 1:] = chroma * middle[:, None]
+            rgb = _to_linear(trial)
+            inside = ((rgb >= 0) & (rgb <= 1)).all(axis=1)
+            lower = np.where(inside, middle, lower)
+            upper = np.where(inside, upper, middle)
+        trial[:, 1:] = chroma * lower[:, None]
+        linear[bad] = _to_linear(trial)
+    return linear
+
+
+def camera_rgb_strip(camera, warp, width, top, bottom):
+    matrix = warp.copy()
+    matrix[1, 2] -= top
+    rgb = cv2.warpAffine(camera, matrix, (width, bottom - top), flags=cv2.INTER_LINEAR,
+                         borderMode=cv2.BORDER_REPLICATE)
+    valid = cv2.warpAffine(np.ones(camera.shape[:2], np.uint8), matrix, (width, bottom - top),
+                           flags=cv2.INTER_NEAREST, borderValue=0).astype(bool)
+    return rgb, valid
+
+
+def camera_chroma_strip(camera, warp, width, top, bottom):
+    rgb, valid = camera_rgb_strip(camera, warp, width, top, bottom)
+    ab = oklab(rgb, 255)[..., 1:]
+    return np.hypot(ab[..., 0], ab[..., 1]), valid
+
+
+def person_support(labels, shape, faces):
+    height, width = shape[:2]
+    support = cv2.resize((labels == PERSON).astype(np.uint8), (width, height),
+                         interpolation=cv2.INTER_NEAREST).astype(bool)
+    for face in faces:
+        support[face_region(shape, face)] = False
+    return support
+
+
+def finish_clothing(master, labels, faces, reference):
+    """Update only eligible 16-bit pixels in place, with a recorded N3b fallback."""
+    vivid_audit = {"policy": VIVID_POLICY, "max_camera_ratio": VIVID_MAX_RATIO,
+                  "eligible_pixels": 0, "changed_pixels": 0}
+    audit = {"policy": POLICY, "camera_cutoff_oklab": CAMERA_CUTOFF, "max_camera_ratio": MAX_RATIO,
+             "vivid_clothing": vivid_audit}
+    if not np.any(labels == PERSON):
+        return {**audit, "status": "no_person", "changed_pixels": 0}
+    try:
+        camera = reference()
+        warp, alignment = align_camera(camera, master)
+    except AlignmentError as exc:
+        return {**audit, "status": "fallback_n3b", "reason": str(exc), "changed_pixels": 0}
+
+    height, width = master.shape[:2]
+    support = person_support(labels, master.shape, faces)
+    eligible = changed = 0
+    for top in range(0, height, STRIP):
+        bottom = min(top + STRIP, height)
+        person = support[top:bottom]
+        if not person.any():
+            continue
+        camera_rgb, valid = camera_rgb_strip(camera, warp, width, top, bottom)
+        rows, cols = np.nonzero(person & valid)
+        camera_lab = oklab(camera_rgb, 255)[rows, cols]
+        camera_c = np.hypot(camera_lab[:, 1], camera_lab[:, 2])
+        vivid = camera_c >= CAMERA_CUTOFF
+        allowed = ~vivid | ~camera_skin_pixels(camera_lab)
+        rows, cols, camera_c, vivid = rows[allowed], cols[allowed], camera_c[allowed], vivid[allowed]
+        eligible += int(np.count_nonzero(~vivid))
+        vivid_audit["eligible_pixels"] += int(np.count_nonzero(vivid))
+        block = master[top:bottom]
+        original = block[rows, cols]
+        lab = oklab(original, 65535)
+        amount = np.hypot(lab[:, 1], lab[:, 2])
+        cap = MAX_RATIO * camera_c
+        cap[vivid] = VIVID_MAX_RATIO * camera_c[vivid]
+        over = amount > cap
+        # A small margin absorbs the 16-bit RGB re-encoding error.
+        corrected = lab[over]
+        corrected[:, 1:] *= (np.maximum(0, cap[over] - 0.00002) / amount[over])[:, None]
+        linear = _to_linear(corrected)
+        vivid_over = vivid[over]
+        out_of_gamut = vivid_over & ((linear < 0) | (linear > 1)).any(axis=1)
+        if out_of_gamut.any():
+            linear[out_of_gamut] = in_gamut_linear(corrected[out_of_gamut])
+        rgb = np.rint(srgb_encode(linear) * 65535).astype(np.uint16)
+        block[rows[over], cols[over]] = rgb
+        touched = np.any(rgb != original[over], axis=1)
+        changed += int(np.count_nonzero(touched & ~vivid_over))
+        vivid_audit["changed_pixels"] += int(np.count_nonzero(touched & vivid_over))
+    return {**audit, **alignment, "status": "applied", "eligible_pixels": eligible, "changed_pixels": changed}

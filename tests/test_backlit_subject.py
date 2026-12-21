@@ -1,0 +1,66 @@
+"""Synthetic lightness and pixel guards for the native N7 stage."""
+
+import numpy as np
+import pytest
+
+from rawglow import backlit_subject as backlit
+from rawglow.clothing_colour import oklab
+
+FACE = {"x": 40, "y": 38, "w": 26, "h": 32}
+
+
+def scene(subject=48, background=210):
+    master = np.full((112, 128, 3), background * 257, np.uint16)
+    alpha = np.zeros(master.shape[:2], np.float32)
+    alpha[21:103, 22:103] = 1
+    master[alpha > .35] = subject * 257
+    return master, alpha
+
+
+def test_trigger_picks_dark_faces_and_treats_the_background_threshold_as_inclusive():
+    assert backlit.is_dark_subject({"face_L": .549, "gap_L": .15})
+    assert not backlit.is_dark_subject({"face_L": .55, "gap_L": .20})
+    assert not backlit.is_dark_subject({"face_L": .43, "gap_L": .1499})
+    assert not backlit.is_dark_subject({"face_L": None, "gap_L": .25})
+    assert not backlit.is_dark_subject({"face_L": .43, "gap_L": None})
+
+
+@pytest.mark.parametrize(("subject", "background"), [(150, 232), (62, 75)])
+def test_not_triggered_changes_no_pixel_bytes(subject, background):
+    master, alpha = scene(subject, background)
+    original = master.tobytes()
+
+    audit = backlit.finish_backlit_subject(master, [FACE], lambda rgb: (alpha, None))
+
+    assert not audit["triggered"] and audit["status"] == "not_backlit"
+    assert audit["before"]["face_L"] is not None and audit["before"]["gap_L"] is not None
+    assert audit["changed_pixels"] == 0 and master.tobytes() == original
+
+
+def test_no_face_leaves_bytes_unchanged_and_skips_the_finished_matte():
+    master, _ = scene()
+    original = master.tobytes()
+    audit = backlit.finish_backlit_subject(master, [], lambda _: pytest.fail("no face must skip MODNet"))
+    assert not audit["triggered"] and audit["status"] == "no_face"
+    assert audit["before"]["face_L"] is None and audit["changed_pixels"] == 0
+    assert master.tobytes() == original
+
+
+def test_lift_is_bounded_and_feathered_and_keeps_highlights_and_exterior_exact():
+    master, alpha = scene()
+    master[72:87, 43:72] = 240 * 257
+    before = master.copy()
+    evidence = {"device": 1}
+    audit = backlit.finish_backlit_subject(master, [FACE], lambda rgb: (alpha, evidence))
+
+    assert audit["policy"] == backlit.POLICY and audit["status"] == "applied" and audit["triggered"]
+    assert audit["modnet"] == evidence
+    assert audit["after"]["face_L"] > audit["before"]["face_L"]
+    old, new = (oklab(rgb, 65535)[..., 0] for rgb in (before, master))
+    change = new - old
+    assert 0.099 < change.max() <= .10
+    assert audit["max_delta_L"] == pytest.approx(float(change.max()))
+    assert 0. < change[57, 22] < change[57, 42] < .10
+    np.testing.assert_array_equal(master[alpha <= .35], before[alpha <= .35])
+    np.testing.assert_array_equal(master[old >= .76], before[old >= .76])
+    assert audit["changed_pixels"] == np.count_nonzero(np.any(master != before, axis=2))

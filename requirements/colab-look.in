@@ -1,0 +1,13 @@
+# Inputs for requirements/colab-look-cp3XY.lock (the finishing-look lane), one lock per
+# target Python (generate with `make colab-lock COLAB_LOCK_LANE=look COLAB_LOCK_PYTHON=3.12`).
+# Same inputs as colab-native.in plus onnxruntime for the MODNet person matte; the
+# native lock pins are passed as constraints so shared packages keep the same versions.
+numpy<3
+Pillow>=10
+tifffile>=2023.0
+opencv-python-headless>=4.8,<5
+PyYAML
+exifread
+lensfunpy==1.18.0
+rawpy>=0.18
+onnxruntime>=1.23.2,<2

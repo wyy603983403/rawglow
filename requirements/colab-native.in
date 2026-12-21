@@ -1,0 +1,11 @@
+# Inputs for requirements/colab-native-cp3XY.lock, one lock per target Python
+# (generate with `make colab-lock COLAB_LOCK_PYTHON=3.12` / `=3.13`).
+# Only what the model-free native Colab baseline imports; see dependency_lock.py.
+numpy<3
+Pillow>=10
+tifffile>=2023.0
+opencv-python-headless>=4.8,<5
+PyYAML
+exifread
+lensfunpy==1.18.0
+rawpy>=0.18

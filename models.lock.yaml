@@ -1,0 +1,96 @@
+{
+  "schema_version": "pic-enhancer.models-lock/1",
+  "scope": "Models used by the RawGlow look lane. Weights are never stored in Git; download them yourself and check the SHA256.",
+  "models": [
+    {
+      "name": "face_detection_yunet",
+      "path": "models/face_detection_yunet_2023mar.onnx",
+      "format": "onnx",
+      "required": false,
+      "enabled_by_default": false,
+      "sha256": "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4",
+      "size_bytes": 232589,
+      "provenance_status": "source-known-digest-pinned",
+      "source": {
+        "repository": "opencv/opencv_zoo",
+        "revision": null,
+        "artifact": "models/face_detection_yunet/face_detection_yunet_2023mar.onnx"
+      }
+    },
+    {
+      "name": "look_person_matte_modnet",
+      "path": "models/modnet_photographic_portrait_matting.onnx",
+      "format": "onnx",
+      "required": false,
+      "enabled_by_default": false,
+      "sha256": "07c308cf0fc7e6e8b2065a12ed7fc07e1de8febb7dc7839d7b7f15dd66584df9",
+      "size_bytes": 25888640,
+      "provenance_status": "unverified",
+      "source": {
+        "repository": "ZHKKKe/MODNet",
+        "revision": null,
+        "artifact": "modnet_photographic_portrait_matting.onnx"
+      }
+    },
+    {
+      "name": "look_scene_oneformer_ade20k",
+      "path": "models/oneformer/pytorch_model.bin",
+      "format": "pytorch-state-dict",
+      "required": false,
+      "enabled_by_default": true,
+      "sha256": "909b07dbf4129c2bbb8df4498e35dcd46f305e3ec45329d3ff6d4f0360de27f3",
+      "size_bytes": 203389501,
+      "provenance_status": "official-checkpoint-digest-pinned",
+      "license": "MIT",
+      "source": {
+        "repository": "https://huggingface.co/shi-labs/oneformer_ade20k_swin_tiny",
+        "revision": "05f2812b1eccf9909b3897777450f8d68148cafc",
+        "artifact": "pytorch_model.bin",
+        "license_url": "https://huggingface.co/shi-labs/oneformer_ade20k_swin_tiny"
+      },
+      "companion_assets": {
+        "config.json": "091cbc7c980128ae63b2a15d882923f326f85926ef163adad00c24bd90228896",
+        "preprocessor_config.json": "2c3c403d8414263e732996bb2ffeab80dd5ced0068ab11bfe5adf476ef75823c",
+        "tokenizer_config.json": "64dd88e64d791e3be4d38be62d7e77e0a24df9e79205ac740af505aa2e94c367",
+        "special_tokens_map.json": "c4864a9376a8401918425bed71fc14fc0e81f9b59ec45c1cf96cccb2df508eac",
+        "merges.txt": "9fd691f7c8039210e0fced15865466c65820d09b63988b0174bfe25de299051a",
+        "vocab.json": "e089ad92ba36837a0d31433e555c8f45fe601ab5c221d4f607ded32d9f7a4349",
+        "ade20k_panoptic.json": "9d47d3bf5cedeefee0a41888b069bde254bf614f738ae43e4b423d1b2f321427"
+      },
+      "class_metadata": {
+        "repository": "https://huggingface.co/datasets/shi-labs/oneformer_demo",
+        "revision": "4d683bd5bf84e9c8b5537dce306230bde409fe89",
+        "artifact": "ade20k_panoptic.json"
+      }
+    },
+    {
+      "name": "upscale_realesrgan_x2plus",
+      "path": "models/RealESRGAN_x2plus-fixed2048.onnx",
+      "format": "onnx",
+      "required": false,
+      "enabled_by_default": false,
+      "sha256": "830caa8a419847d242df80f866a485f36c081934edf70290b63f7bc762fdf6c3",
+      "size_bytes": 68918463,
+      "provenance_status": "locally-derived-export-digest-pinned",
+      "source": {
+        "repository": "xinntao/Real-ESRGAN",
+        "revision": null,
+        "artifact": "local fixed2048 FP32 Dynamo export; not an official ONNX release",
+        "checkpoint": {
+          "artifact": "RealESRGAN_x2plus.pth",
+          "release": "v0.2.1",
+          "url": "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.1/RealESRGAN_x2plus.pth",
+          "sha256": "49fafd45f8fd7aa8d31ab2a22d14d91b536c34494a5cfe31eb5d89c2fa266abb",
+          "size_bytes": 67061725
+        },
+        "export_script_sha256": "430a95cde1197cf785f579ea0925553b6d91696d42ea4384339f4d2c7dfa7bd4"
+      }
+    }
+  ],
+  "policy": {
+    "artifacts_tracked_in_git": false,
+    "required_digest": "sha256",
+    "unknown_digest_status": "UNVERIFIED",
+    "strict_mode": "--require-models promotes incomplete inventory, missing required artifacts and unknown required digests to FAIL"
+  }
+}

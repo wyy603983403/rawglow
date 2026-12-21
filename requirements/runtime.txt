@@ -1,0 +1,11 @@
+# RawGlow runtime dependencies (the look lane, CPU).
+# Ranges are compatibility policy; requirements/colab-*-cp3XY.lock pin exact versions.
+numpy<3
+Pillow>=10
+opencv-python-headless>=4.8,<5
+onnxruntime>=1.23.2,<2
+PyYAML
+exifread
+lensfunpy==1.18.0
+rawpy>=0.18
+tifffile>=2023.0

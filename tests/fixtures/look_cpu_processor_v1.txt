@@ -1,0 +1,37 @@
+def _process_look(source, destination, context, params, spec):
+    """Developed TIFF -> look master (16-bit sRGB, EXIF carried) + PNG preview + JSON."""
+    import numpy as np
+    from PIL import Image
+
+    from . import faces, look_lane, matte
+    from .colab_jobs import canonical_bytes
+    from .look import apply_look
+
+    rgb, conversion = context.decode(source)  # encoded sRGB float32, verified
+    pixels16 = np.rint(rgb * 65535).astype(np.uint16)
+    del rgb
+    reference = look_lane.camera_reference_median(context.original)
+    found = faces.detect_faces(pixels16, spec["face_model"])
+    person = None
+    if found:
+        height, width = pixels16.shape[:2]
+        scale = 1600 / max(height, width)
+        small = np.asarray(Image.fromarray((pixels16 >> 8).astype(np.uint8)).resize(
+            (max(32, round(width * scale)), max(32, round(height * scale))), Image.BILINEAR))
+        person = matte.person_matte(small, spec["matte_model"])
+    out, audit = apply_look(pixels16, spec["params"], reference_median=reference,
+                            faces=found, matte=person, shadow_denoise=spec["shadow_denoise"])
+    del pixels16, person
+    master = destination.with_suffix(".tif")
+    look_lane.write_master(master, out, context.working_icc)
+    carried = look_lane.carry_metadata(spec["tool"], context.developed, master)
+    preview = np.rint(out / 257).astype(np.uint8)
+    del out
+    Image.fromarray(preview).save(destination.with_suffix(".png"), icc_profile=context.working_icc)
+    del preview
+    destination.with_suffix(".json").write_bytes(canonical_bytes({
+        "source_context": context.audit(), "pipeline": params, "look_audit": audit,
+        "faces": found, "matte_used": audit["matte_used"], "metadata": carried,
+        "decode": conversion, "master_unchanged": False, "preview_bits": 8,
+        "gpu_inference_run": False, "quality_approved": False}))
+    return context.working_icc
