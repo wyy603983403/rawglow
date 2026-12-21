@@ -19,7 +19,7 @@
 - **原片只读不写**。结果写到新的文件夹；目标文件已存在时会拒绝覆盖。
 - **不会替你判断“好不好看”**。程序检查全部通过，只说明没出技术错误，结果里的 `quality_approved` 永远是 `false`，要人自己看过才算数。
 - **模型文件不在仓库里**，需要自己下载，见下面的“模型”一节。
-- **平台支持**：Linux 已完整验证（包括 NVIDIA GPU 加速）；macOS 可以用 CPU 跑，自动测试在 Mac 上通过，但整套流程还没在 Mac 上大量跑过；Windows 目前请用 WSL2。三个平台的自动测试都在 CI 上跑。
+- **平台支持**：Linux 已完整验证（包括 NVIDIA GPU 加速）；macOS 可以用 CPU 跑，自动测试在 Mac 上通过，但整套流程还没在 Mac 上大量跑过；Windows 目前请用 Docker 或 WSL2。三个平台的自动测试都在 CI 上跑。
 
 ## 需要准备
 
@@ -83,6 +83,18 @@ rawglow look ~/Pictures/trip-raw ~/Pictures/trip-out --models ./models
 
 成片在 `输出目录/jobs/` 下面，每张照片一个文件夹，里面有 TIFF 和说明每一步做了什么的 JSON。
 
+## 用 Docker（推荐，Windows / Mac / Linux 都能用）
+
+镜像里已经装好 darktable 5.6.2（官方安装包，核对过校验值）、ExifTool 和全部依赖：
+
+```bash
+docker build -t rawglow .
+mkdir -p models out && docker run --rm -v "$PWD/models:/models" --entrypoint python rawglow -m rawglow models download /models
+docker run --rm -v "$PWD/raw:/in:ro" -v "$PWD/out:/out" -v "$PWD/models:/models:ro" rawglow look /in /out --models /models
+```
+
+每次改动代码，GitHub 都会构建这个镜像，并用一张公有领域（CC0）的样片从头到尾跑一遍。
+
 ## 许可证
 
 拾光自己的代码使用 [MIT 许可证](LICENSE)。
@@ -107,7 +119,17 @@ Originals are read only. Passing all checks does not mean the photo looks good: 
 
 **Requirements:** Python 3.10–3.12, darktable 5.6.2, ExifTool, and a git clone (each run records the code commit). Model weights are not in the repository: `rawglow models download ./models` fetches them from upstream and verifies every SHA-256 (add `--no-scene` to skip OneFormer).
 
-**Platforms:** Linux is fully validated, including NVIDIA CUDA. macOS runs on CPU. On Windows, use WSL2 for now. CI runs the test suite on Linux, macOS and Windows.
+**Platforms:** Linux is fully validated, including NVIDIA CUDA. macOS runs on CPU. On Windows, use Docker or WSL2 for now. CI runs the test suite on Linux, macOS and Windows.
+
+With Docker (darktable, ExifTool and all dependencies included):
+
+```bash
+docker build -t rawglow .
+docker run --rm -v "$PWD/models:/models" --entrypoint python rawglow -m rawglow models download /models
+docker run --rm -v "$PWD/raw:/in:ro" -v "$PWD/out:/out" -v "$PWD/models:/models:ro" rawglow look /in /out --models /models
+```
+
+Without Docker:
 
 ```bash
 pip install -e ".[scene]"
