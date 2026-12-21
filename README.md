@@ -107,13 +107,16 @@ rawglow look ~/Pictures/trip-raw ~/Pictures/trip-out --models ./models
 
 ## 用 Docker（推荐，Windows / Mac / Linux 都能用）
 
-镜像里已经装好 darktable 5.6.2（官方安装包，核对过校验值）、ExifTool 和全部依赖：
+镜像里已经装好 darktable 5.6.2（官方安装包，核对过校验值）、ExifTool 和全部依赖。直接下载做好的镜像：
 
 ```bash
-docker build -t rawglow .
+docker pull ghcr.io/wyy603983403/rawglow:0.1.0
+docker tag ghcr.io/wyy603983403/rawglow:0.1.0 rawglow
 mkdir -p models out && docker run --rm -v "$PWD/models:/models" --entrypoint python rawglow -m rawglow models download /models
 docker run --rm -v "$PWD/raw:/in:ro" -v "$PWD/out:/out" -v "$PWD/models:/models:ro" rawglow look /in /out --models /models
 ```
+
+也可以在代码目录里自己构建：`docker build -t rawglow .`
 
 每次改动代码，GitHub 都会构建这个镜像，并用一张公有领域（CC0）的样片从头到尾跑一遍。
 
@@ -121,7 +124,7 @@ docker run --rm -v "$PWD/raw:/in:ro" -v "$PWD/out:/out" -v "$PWD/models:/models:
 
 拾光自己的代码使用 [MIT 许可证](LICENSE)。
 
-拾光**不包含** darktable 的代码，只在运行时调用你电脑上安装的 darktable。darktable 是独立的软件，使用 [GPL-3.0](https://github.com/darktable-org/darktable/blob/master/LICENSE) 许可证。各模型的许可证见上表。“darktable” 是 darktable 项目的名称，拾光与该项目没有隶属关系。
+拾光的代码里**不包含** darktable，只在运行时调用 darktable。darktable 是独立的软件，使用 [GPL-3.0](https://github.com/darktable-org/darktable/blob/master/LICENSE) 许可证。Docker 镜像里装了未经修改的官方 darktable，它的源代码地址见 [docker/THIRD_PARTY.md](docker/THIRD_PARTY.md)。各模型的许可证见上表。“darktable” 是 darktable 项目的名称，拾光与该项目没有隶属关系。
 
 ---
 
@@ -148,7 +151,7 @@ Originals are read only. Passing all checks does not mean the photo looks good: 
 With Docker (darktable, ExifTool and all dependencies included):
 
 ```bash
-docker build -t rawglow .
+docker pull ghcr.io/wyy603983403/rawglow:0.1.0 && docker tag ghcr.io/wyy603983403/rawglow:0.1.0 rawglow   # or: docker build -t rawglow .
 docker run --rm -v "$PWD/models:/models" --entrypoint python rawglow -m rawglow models download /models
 docker run --rm -v "$PWD/raw:/in:ro" -v "$PWD/out:/out" -v "$PWD/models:/models:ro" rawglow look /in /out --models /models
 ```
@@ -162,4 +165,4 @@ rawglow models download ./models
 rawglow look RAW_DIR OUT_DIR --models MODELS_DIR
 ```
 
-**License:** MIT for RawGlow's own code. darktable is a separate GPL-3.0 program that RawGlow calls at run time; RawGlow ships none of its code and is not affiliated with the darktable project.
+**License:** MIT for RawGlow's own code. darktable is a separate GPL-3.0 program that RawGlow calls at run time; RawGlow's source contains none of its code and is not affiliated with the darktable project. The Docker image contains the unmodified official darktable build; see [docker/THIRD_PARTY.md](docker/THIRD_PARTY.md) for its source code.
