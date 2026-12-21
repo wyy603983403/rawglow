@@ -141,7 +141,7 @@ Originals are read only. Passing all checks does not mean the photo looks good: 
 
 **Requirements:** Python 3.10–3.12, darktable 5.6.2, ExifTool, and a git clone (each run records the code commit). Model weights are not in the repository: `rawglow models download ./models` fetches them from upstream and verifies every SHA-256 (add `--no-scene` to skip OneFormer, `--no-portrait` to skip the 1.1 GB face-retouch models and then run `look --retouch off`).
 
-**Cameras:** CI finishes a CC0 sample from Sony, Canon (CR2, CR3), Nikon, Fujifilm (X-Trans), Panasonic, Olympus, Pentax Google Pixel DNG and iPhone ProRAW on every change. Apple ProRAW, whose compression darktable cannot decode, is rewritten losslessly to an uncompressed DNG copy first. Lenses missing from Lensfun are skipped and recorded, not fatal.
+**Cameras:** CI finishes a CC0 sample from Sony, Canon (CR2, CR3), Nikon, Fujifilm (X-Trans), Panasonic, Olympus, Pentax, Google Pixel DNG and iPhone ProRAW on every change. Apple ProRAW, whose compression darktable cannot decode, is rewritten losslessly to an uncompressed DNG copy first. Lenses missing from Lensfun are skipped and recorded, not fatal.
 
 **Platforms:** Linux is fully validated, including NVIDIA CUDA. macOS runs on CPU. On Windows, use Docker or WSL2 for now. CI runs the test suite on Linux, macOS and Windows.
 
