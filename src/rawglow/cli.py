@@ -93,6 +93,8 @@ def build_parser() -> argparse.ArgumentParser:
     download.add_argument("directory", type=Path)
     download.add_argument("--no-scene", action="store_true",
                           help="skip OneFormer (only needed for the rich preset)")
+    download.add_argument("--no-portrait", action="store_true",
+                          help="skip the face retouch models (then run look with --retouch off)")
     return parser
 
 
@@ -201,8 +203,9 @@ def main(argv: list[str] | None = None) -> int:
             from .model_download import download_models
 
             try:
-                download_models(args.directory, scene=not args.no_scene)
-            except OSError as exc:
+                download_models(args.directory, scene=not args.no_scene,
+                                portrait=not args.no_portrait)
+            except (OSError, subprocess.CalledProcessError) as exc:
                 print(f"error: download failed: {exc}", file=sys.stderr)
                 return 1
             return 0

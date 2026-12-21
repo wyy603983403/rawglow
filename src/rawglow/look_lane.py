@@ -87,8 +87,9 @@ class ExifTool:
         # -all:all keeps every tag in its original group; -unsafe includes InteropIFD and
         # similar. The XMP packet is then copied as one block, byte for byte, because
         # Darktable's own XMP namespace (its history) is not writable tag by tag.
+        # -n copies raw values: print conversion would round f/2.828 to 2.8 and 1/23.8 s to 1/24.
         for tags in (["-all:all", "-unsafe", "--icc_profile:all"], ["-xmp"]):
-            subprocess.run([self.binary, "-q", "-m", "-overwrite_original", "-TagsFromFile",
+            subprocess.run([self.binary, "-q", "-m", "-n", "-overwrite_original", "-TagsFromFile",
                             str(source), *tags, str(target)], check=True, capture_output=True)
 
     def xmp_packet(self, path) -> bytes:
@@ -124,7 +125,8 @@ def carry_metadata(tool, developed: Path, master: Path) -> dict:
         v, target.get(k), APEX_REL_TOLERANCE if k.split(":", 1)[-1] in APEX_TAGS
         else FLOAT_REL_TOLERANCE))
     if mismatched:
-        raise ValueError("EXIF/XMP not carried over: " + ", ".join(mismatched[:8]))
+        raise ValueError("EXIF/XMP not carried over: " + ", ".join(
+            f"{k} (source {source[k]!r}, master {target.get(k)!r})" for k in mismatched[:8]))
     rounded = sorted(k for k, v in compared.items() if v != target.get(k))
     return {"tool": "exiftool", "tags_compared": len(compared), "tags_matched": len(compared),
             "float_reencoded": rounded, "not_carried_raw_only": not_carried,

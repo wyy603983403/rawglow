@@ -97,7 +97,44 @@ def read_exif(path: str) -> dict:
                 pass
         except Exception:
             pass
+    if any(out[key] in (None, 0.0) for key in out):
+        _fill_from_exiftool(path, out)
     return out
+
+
+_EXIFTOOL_KEYS = {"make": "Make", "model": "Model", "lens": "LensModel",
+                  "focal_mm": "FocalLength", "aperture": "FNumber", "iso": "ISO"}
+
+
+def _fill_from_exiftool(path: str, out: dict) -> None:
+    """Fill fields exifread and LibRaw left empty (CR3, RAF, RW2 and others) from exiftool."""
+    import json
+    import shutil
+    import subprocess
+
+    binary = shutil.which("exiftool")
+    if binary is None:
+        return
+    try:
+        result = subprocess.run(
+            [binary, "-j", "-n", *(f"-{tag}" for tag in _EXIFTOOL_KEYS.values()), path],
+            check=True, capture_output=True, text=True, timeout=60)
+        record = json.loads(result.stdout)[0]
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+        return
+    for key, tag in _EXIFTOOL_KEYS.items():
+        value = record.get(tag)
+        if out[key] not in (None, 0.0) or value in (None, ""):
+            continue
+        if key in ("make", "model", "lens"):
+            out[key] = str(value).strip() or None
+        else:
+            try:
+                number = float(str(value).split()[0])
+            except ValueError:
+                continue
+            if number > 0:
+                out[key] = number
 
 
 # ── lensfun lookup ─────────────────────────────────────────────────────

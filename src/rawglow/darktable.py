@@ -211,7 +211,8 @@ def export_image(
 
     if result.returncode != 0:
         temporary.unlink(missing_ok=True)
-        detail = (result.stderr or result.stdout or "no diagnostic output").strip()
+        detail = "\n".join(part.strip() for part in (result.stderr, result.stdout)
+                           if part and part.strip()) or "no diagnostic output"
         raise DarktableError(
             f"darktable failed with exit code {result.returncode}: {detail[-2000:]}"
         )

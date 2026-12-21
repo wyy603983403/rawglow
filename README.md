@@ -21,6 +21,24 @@
 - **模型文件不在仓库里**，需要自己下载，见下面的“模型”一节。
 - **平台支持**：Linux 已完整验证（包括 NVIDIA GPU 加速）；macOS 可以用 CPU 跑，自动测试在 Mac 上通过，但整套流程还没在 Mac 上大量跑过；Windows 目前请用 Docker 或 WSL2。三个平台的自动测试都在 CI 上跑。
 
+## 支持哪些相机
+
+每次改动代码，GitHub 都会用下面这些相机的公有领域（CC0）样片，在 Docker 镜像里从头到尾跑一遍：
+
+| 品牌 | 机型（格式） | 结果 |
+|---|---|---|
+| 索尼 | A7 III（ARW） | 通过 |
+| 佳能 | 5D Mark IV（CR2）、R6（CR3） | 通过 |
+| 尼康 | Z 6（NEF） | 通过 |
+| 富士 | X-T3（RAF，X-Trans） | 通过 |
+| 松下 | G9（RW2） | 通过 |
+| 奥林巴斯 | E-M1 Mark III（ORF） | 通过 |
+| 宾得 | K-3 Mark III（PEF） | 通过 |
+| 谷歌 | Pixel 7 Pro（DNG） | 通过 |
+| 苹果 | iPhone 12 Pro ProRAW（DNG） | **暂不支持** |
+
+其他机型只要 darktable 能打开，一般也能用。镜头不在 [Lensfun](https://lensfun.github.io/) 镜头库里时，会跳过镜头校正、照常出片，并在记录里写明。
+
 ## 需要准备
 
 - Python 3.10、3.11 或 3.12
@@ -63,8 +81,12 @@ rawglow models download ./models --no-scene
 | `face_detection_yunet_2023mar.onnx` | 找人脸 | [opencv/opencv_zoo](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) | MIT |
 | `modnet_photographic_portrait_matting.onnx` | 抠人像 | [ZHKKKe/MODNet](https://github.com/ZHKKKe/MODNet)（作者发布在 Google Drive，自动下载用的是 Hugging Face 上内容完全相同的[镜像](https://huggingface.co/DavG25/modnet-pretrained-models)） | Apache-2.0 |
 | `oneformer/`（整个文件夹） | 认天空、墙、衣服（仅 `rich` 档） | [shi-labs/oneformer_ade20k_swin_tiny](https://huggingface.co/shi-labs/oneformer_ade20k_swin_tiny)，版本 `05f2812` | MIT |
+| `SegFace/`（源代码）+ `model_299.pt`（1.1 GB） | 人脸分区，用于修脸 | [Kartik-3004/SegFace](https://github.com/Kartik-3004/SegFace)，权重在 [kartiknarayan/SegFace](https://huggingface.co/kartiknarayan/SegFace) | MIT |
+| `age/` | 判断是不是小孩，小孩修得更轻 | [dima806/facial_age_image_detection](https://huggingface.co/dima806/facial_age_image_detection) | Apache-2.0 |
 
-OneFormer 是用 ADE20K 数据集训练的，该数据集的条款面向研究和教学用途。个人使用一般没有问题；如果要做商业产品，请自行评估。
+不想修脸时可以加 `--no-portrait` 跳过最后两项（省下 1.1 GB），运行 `look` 时用 `--retouch off`。
+
+OneFormer 用 ADE20K 数据集训练，SegFace 用 CelebAMask-HQ 数据集训练，这两个数据集的条款都面向研究和教学用途。个人使用一般没有问题；如果要做商业产品，请自行评估。
 
 ## 使用
 
@@ -117,7 +139,9 @@ What it does, per photo:
 
 Originals are read only. Passing all checks does not mean the photo looks good: `quality_approved` is always `false` until a person reviews it.
 
-**Requirements:** Python 3.10–3.12, darktable 5.6.2, ExifTool, and a git clone (each run records the code commit). Model weights are not in the repository: `rawglow models download ./models` fetches them from upstream and verifies every SHA-256 (add `--no-scene` to skip OneFormer).
+**Requirements:** Python 3.10–3.12, darktable 5.6.2, ExifTool, and a git clone (each run records the code commit). Model weights are not in the repository: `rawglow models download ./models` fetches them from upstream and verifies every SHA-256 (add `--no-scene` to skip OneFormer, `--no-portrait` to skip the 1.1 GB face-retouch models and then run `look --retouch off`).
+
+**Cameras:** CI finishes a CC0 sample from Sony, Canon (CR2, CR3), Nikon, Fujifilm (X-Trans), Panasonic, Olympus, Pentax and Google Pixel DNG on every change. iPhone ProRAW is not supported yet. Lenses missing from Lensfun are skipped and recorded, not fatal.
 
 **Platforms:** Linux is fully validated, including NVIDIA CUDA. macOS runs on CPU. On Windows, use Docker or WSL2 for now. CI runs the test suite on Linux, macOS and Windows.
 
