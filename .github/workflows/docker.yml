@@ -1,0 +1,54 @@
+name: Docker
+
+on:
+  pull_request:
+    paths: ["Dockerfile", "docker/**", ".dockerignore", "requirements/**", "src/**", ".github/workflows/docker.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Build
+        run: docker build -t rawglow:test .
+      - name: Smoke test
+        run: |
+          set -eux
+          docker run --rm rawglow:test --version
+          docker run --rm --entrypoint sh rawglow:test -c \
+            'cli=$(find /opt/darktable -maxdepth 2 -name darktable-cli); $cli --version; python -m rawglow doctor --strict --darktable-bin "$cli"'
+          docker run --rm --entrypoint python rawglow:test -c \
+            "import json,glob; from rawglow.frontend_install import verify_install; \
+             verify_install(json.load(open(glob.glob('/opt/darktable/*/install.json')[0])), full=True); print('darktable install verified')"
+          docker run --rm --entrypoint python rawglow:test -c \
+            "import torch, transformers, onnxruntime, cv2, rawpy, lensfunpy; print('imports ok')"
+          docker images rawglow:test
+      - name: End-to-end look on a public-domain RAW
+        run: |
+          set -euxo pipefail
+          mkdir -p e2e/raw e2e/out e2e/models
+          # Sony ILCE-7M3 sample from raw.pixls.us, CC0 public domain.
+          curl -fsSL -o e2e/raw/sample.ARW \
+            "https://raw.pixls.us/getfile.php/2414/nice/Sony%20-%20ILCE-7M3%20-%2014bit%2014bit%20compressed%20(3:2).ARW"
+          echo "250784580ea527442c09004417bb0eead484f2bf3ee8f9121a776ac65bb50d0f  e2e/raw/sample.ARW" | sha256sum -c
+          chmod 777 e2e/out e2e/models
+          docker run --rm -v "$PWD/e2e/models:/models" --entrypoint python rawglow:test \
+            -m rawglow models download /models
+          docker run --rm -v "$PWD/e2e/raw:/in:ro" -v "$PWD/e2e/out:/out" -v "$PWD/e2e/models:/models:ro" \
+            rawglow:test look /in /out --models /models --cpu-budget 4 | tee e2e/report.json
+          python3 - <<'PY'
+          import json, pathlib
+          lines = pathlib.Path("e2e/report.json").read_text().splitlines()
+          start = max(i for i, line in enumerate(lines) if line == "{")
+          report = json.loads("\n".join(lines[start:]))
+          assert report["failed"] == [] and len(report["completed"]) == 1, report
+          assert report["quality_approved"] is False
+          tifs = list(pathlib.Path("e2e/out/jobs").rglob("*.tif"))
+          assert tifs, "no TIFF master written"
+          print("end-to-end ok:", [(t.name, t.stat().st_size) for t in tifs])
+          PY
