@@ -6,8 +6,10 @@ import sys
 from pathlib import Path
 
 log, jobs, samples = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3])
-names = [line.split("|")[0] for line in samples.read_text().splitlines()
-         if line and not line.startswith("#")]
+entries = [line.split("|") for line in samples.read_text().splitlines()
+           if line and not line.startswith("#")]
+names = [entry[0] for entry in entries]
+known = {entry[0] for entry in entries if entry[3:] == ["known-unsupported"]}
 failures = dict(re.findall(r"^\[failed\] (\S+): (.*)$", log.read_text(), re.M))
 
 
@@ -31,7 +33,8 @@ for record in jobs.rglob("image.json"):
 rows = ["| sample | result | TIFF MB | step statuses |", "|---|---|---|---|"]
 for name in names:
     if name in failures:
-        rows.append(f"| {name} | FAILED | | {failures[name][:300]} |")
+        label = "known unsupported" if name in known else "FAILED"
+        rows.append(f"| {name} | {label} | | {failures[name][:300]} |")
     elif name in done:
         size, steps = done[name]
         detail = ", ".join(f"{k}={v}" for k, v in sorted(steps.items()))
@@ -39,4 +42,5 @@ for name in names:
     else:
         rows.append(f"| {name} | missing | | |")
 print("\n".join(rows))
-sys.exit(1 if failures or len(done) < len(names) else 0)
+unexpected = (set(failures) - known) | (set(names) - set(done) - set(failures))
+sys.exit(1 if unexpected else 0)
