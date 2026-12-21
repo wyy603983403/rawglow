@@ -4,7 +4,7 @@ import cv2
 import numpy as np
 
 from .background_chroma import _shared_alignment
-from .clothing_colour import AlignmentError, in_gamut_linear, oklab
+from .clothing_colour import AlignmentError, camera_valid, in_gamut_linear, oklab
 from .look import STRIP, _smooth, srgb_encode
 from .people_colour import camera_skin_pixels, face_region
 from .scene_sky import accepted_sky
@@ -34,7 +34,7 @@ def _field(master, camera, warp, labels, faces):
     shrink = np.float64([[sx, 0, (sx - 1) / 2], [0, sy, (sy - 1) / 2], [0, 0, 1]])
     matrix = (shrink @ np.vstack((warp, (0, 0, 1))))[:2]
     reference = cv2.warpAffine(camera, matrix, size, flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
-    valid = cv2.warpAffine(np.ones(camera.shape[:2], np.uint8), matrix, size, flags=cv2.INTER_NEAREST) != 0
+    valid = camera_valid(camera.shape, matrix, size)
     current = cv2.resize(master, size, interpolation=cv2.INTER_AREA)
     cam = oklab(reference, 255)
     cur = oklab(current, 65535)
