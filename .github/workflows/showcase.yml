@@ -1,0 +1,65 @@
+name: Showcase
+
+# Renders the README before/after images from .github/showcase/samples.txt and
+# uploads them as a workflow artifact. Nothing is committed.
+on:
+  pull_request:
+    paths: [".github/showcase/**", ".github/scripts/showcase_compose.py",
+            ".github/workflows/showcase.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  render:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Build image
+        run: docker build -t rawglow:test .
+      - name: Fetch samples and models
+        run: |
+          set -euo pipefail
+          mkdir -p sc/raw sc/out sc/before sc/models sc/compare
+          grep -v '^#' .github/showcase/samples.txt | while IFS='|' read -r name sha url _; do
+            curl -fsSL --retry 3 -o "sc/raw/$name" "$url"
+            echo "$sha  sc/raw/$name" | sha256sum -c
+          done
+          chmod 777 sc/out sc/before sc/models
+          docker run --rm -v "$PWD/sc/models:/models" --entrypoint python rawglow:test \
+            -m rawglow models download /models
+      - name: RawGlow (default rich look)
+        run: |
+          docker run --rm -v "$PWD/sc/raw:/in:ro" -v "$PWD/sc/out:/out" \
+            -v "$PWD/sc/models:/models:ro" rawglow:test look /in /out --models /models \
+            --cpu-budget 4
+      - name: darktable default render
+        run: |
+          set -euo pipefail
+          for f in sc/raw/*; do
+            name=$(basename "$f")
+            docker run --rm -v "$PWD/sc/raw:/in:ro" -v "$PWD/sc/before:/before" \
+              --entrypoint sh rawglow:test -c \
+              'cli=$(find /opt/darktable -maxdepth 2 -type f -name darktable-cli | head -n 1);
+               d=$(mktemp -d); "$cli" "/in/$1" "/before/${1%.*}.jpg" --core --configdir "$d/c" \
+                 --cachedir "$d/k" --conf write_sidecar_files=never' _ "$name"
+          done
+      - name: Compose
+        run: |
+          set -euo pipefail
+          pip install --quiet "pillow>=10,<12" "tifffile>=2024.1" "numpy<3"
+          for b in sc/before/*.jpg; do
+            stem=$(basename "$b" .jpg)
+            record=$(grep -rl --include=image.json "/${stem}\." sc/out/jobs | head -n 1)
+            test -n "$record"
+            master="$(dirname "$record")/image.tif"
+            python3 .github/scripts/showcase_compose.py "$b" "$master" "sc/compare/showcase-$stem.jpg"
+          done
+          ls -l sc/compare
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: showcase
+          path: sc/compare
+          retention-days: 14
