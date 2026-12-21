@@ -4,6 +4,18 @@
 
 *RawGlow turns a folder of RAW photos into finished 16-bit TIFF masters automatically — faces lifted, skin natural, sky and clothing colours kept close to what the camera saw. Your originals are never modified. [English below](#english).*
 
+## 效果
+
+左边是 darktable 默认冲洗，右边是拾光默认的 `rich` 档，没有任何手动调整。
+
+![帽檐阴影下的人像：左为 darktable 默认，右为拾光](https://github.com/wyy603983403/rawglow/releases/download/v0.1.0/showcase-hat.jpg)
+*摄影：fwolny，[原片](https://discuss.pixls.us/t/14077)，CC BY-SA 4.0*
+
+![日落逆光的人像：左为 darktable 默认，右为拾光](https://github.com/wyy603983403/rawglow/releases/download/v0.1.0/showcase-sunset.jpg)
+*摄影：Jragon，[原片](https://discuss.pixls.us/t/26313)，CC BY-SA 4.0*
+
+这两张效果图是用上面的原片生成的，按原片的 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) 许可发布，与拾光代码的 MIT 许可无关。图片不放在仓库里，生成流程见 [`.github/workflows/showcase.yml`](.github/workflows/showcase.yml)。
+
 ## 它做了什么
 
 1. **冲洗 RAW**：调用 [darktable](https://www.darktable.org/) 5.6.2 把 RAW 冲成 16 位图像。高 ISO 照片自动加上按相机型号校准的降噪，镜头畸变按镜头型号自动校正。
@@ -135,6 +147,8 @@ docker run --rm -v "$PWD/raw:/in:ro" -v "$PWD/out:/out" -v "$PWD/models:/models:
 ## English
 
 **RawGlow** is an automatic, non-destructive finishing pipeline for RAW photos.
+
+Before/after (left: darktable default, right: RawGlow `rich`, no manual edits) is shown [at the top](#效果). The two sample photos are by fwolny and Jragon from discuss.pixls.us, and the before/after images are CC BY-SA 4.0 like their originals.
 
 What it does, per photo:
 

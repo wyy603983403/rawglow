@@ -1,0 +1,6 @@
+# Portrait RAWs for the README before/after images. NOT CC0: each is CC BY-SA 4.0,
+# posted for open editing on discuss.pixls.us. Images derived from them must credit
+# the photographer and stay CC BY-SA 4.0. They are never committed to this repository.
+# name|sha256|url|photographer|source thread
+hat.ARW|3c4141424ae2a296f050a2ba34581c93eba5dcec9f3573e529c44362cbce9dd5|https://discuss.pixls.us/uploads/short-url/d3JuA2OONxBY9ssM104GkbfZzmJ.ARW|fwolny|https://discuss.pixls.us/t/14077
+sunset.RW2|b7e2b98087133bb3091e3203260ee17749ea20c41a3965d72add64510ecbf39c|https://discuss.pixls.us/uploads/short-url/dWrWOI88qiOi6EUdgrQK4fLxplC.RW2|Jragon|https://discuss.pixls.us/t/26313
