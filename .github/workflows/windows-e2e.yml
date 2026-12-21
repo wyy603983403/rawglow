@@ -25,15 +25,21 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install darktable 5.6.2 (official Windows installer, SHA-256 pinned)
+        # PowerShell, not Git Bash: MSYS would rewrite the installer's /S switch into a path.
+        shell: pwsh
+        timeout-minutes: 15
         run: |
-          set -euxo pipefail
-          curl -fsSL -o dt.exe https://github.com/darktable-org/darktable/releases/download/release-5.6.2/darktable-5.6.2-win64.exe
-          echo "7f7a1eabcd0a1b548dcfacac842c8203fc85a4175697fb09f90bb891c8931edd  dt.exe" | sha256sum -c
-          ./dt.exe /S '/D=C:\darktable'
-          for i in $(seq 1 60); do [ -f /c/darktable/bin/darktable-cli.exe ] && break; sleep 5; done
-          echo "C:\\darktable\\bin" >> "$GITHUB_PATH"
-          rm dt.exe
+          $ErrorActionPreference = "Stop"
+          Invoke-WebRequest -Uri https://github.com/darktable-org/darktable/releases/download/release-5.6.2/darktable-5.6.2-win64.exe -OutFile dt.exe
+          $hash = (Get-FileHash dt.exe -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne "7f7a1eabcd0a1b548dcfacac842c8203fc85a4175697fb09f90bb891c8931edd") { throw "darktable installer SHA-256 mismatch: $hash" }
+          $p = Start-Process -FilePath .\dt.exe -ArgumentList "/S", "/D=C:\darktable" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "installer exit code $($p.ExitCode)" }
+          if (-not (Test-Path C:\darktable\bin\darktable-cli.exe)) { Get-ChildItem C:\darktable -Recurse -Depth 1 | Select-Object -First 30; throw "darktable-cli.exe not found" }
+          "C:\darktable\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          Remove-Item dt.exe
       - name: Install ExifTool and Python dependencies
+        timeout-minutes: 20
         run: |
           set -euxo pipefail
           choco install exiftool -y --no-progress
@@ -48,6 +54,7 @@ jobs:
           exiftool -ver
           python -m rawglow doctor
       - name: End-to-end look on a public-domain RAW
+        timeout-minutes: 45
         env:
           PYTHONPATH: src
         run: |
