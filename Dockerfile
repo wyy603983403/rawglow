@@ -4,6 +4,12 @@
 #           rawglow look /in /out --models /models
 FROM python:3.12-slim-bookworm
 
+LABEL org.opencontainers.image.title="RawGlow" \
+      org.opencontainers.image.description="Automatic, non-destructive RAW finishing on top of darktable 5.6.2" \
+      org.opencontainers.image.source="https://github.com/wyy603983403/rawglow" \
+      org.opencontainers.image.licenses="MIT AND GPL-3.0-or-later" \
+      org.opencontainers.image.documentation="https://github.com/wyy603983403/rawglow/blob/main/docker/THIRD_PARTY.md"
+
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \

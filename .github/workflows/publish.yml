@@ -1,0 +1,56 @@
+name: Publish image
+
+# Pushing a tag vX.Y.Z (matching pyproject.toml) builds, checks and publishes
+# ghcr.io/<owner>/rawglow:X.Y.Z, :X.Y and :latest.
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Tag must match the package version
+        id: version
+        run: |
+          set -eu
+          tag="${GITHUB_REF_NAME#v}"
+          version=$(python3 -c "import tomllib;print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
+          [ "$tag" = "$version" ] || { echo "tag v$tag != pyproject version $version"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "minor=${version%.*}" >> "$GITHUB_OUTPUT"
+          echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/rawglow" >> "$GITHUB_OUTPUT"
+      - name: Build
+        run: |
+          docker build -t rawglow:release \
+            --label org.opencontainers.image.version=${{ steps.version.outputs.version }} \
+            --label org.opencontainers.image.revision=${{ github.sha }} \
+            --label org.opencontainers.image.created=$(date -u +%Y-%m-%dT%H:%M:%SZ) .
+      - name: Smoke test
+        run: |
+          set -eux
+          docker run --rm rawglow:release --version | grep -F "${{ steps.version.outputs.version }}"
+          docker run --rm --entrypoint sh rawglow:release -c \
+            'cli=$(find /opt/darktable -maxdepth 2 -name darktable-cli); $cli --version; python -m rawglow doctor --strict --darktable-bin "$cli"'
+          docker run --rm --entrypoint python rawglow:release -c \
+            "import json,glob; from rawglow.frontend_install import verify_install; \
+             verify_install(json.load(open(glob.glob('/opt/darktable/*/install.json')[0])), full=True); print('darktable install verified')"
+          docker run --rm --entrypoint test rawglow:release -s /app/docker/THIRD_PARTY.md
+      - name: Push
+        env:
+          IMAGE: ${{ steps.version.outputs.image }}
+        run: |
+          set -eu
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          for tag in ${{ steps.version.outputs.version }} ${{ steps.version.outputs.minor }} latest; do
+            docker tag rawglow:release "$IMAGE:$tag"
+            docker push "$IMAGE:$tag"
+          done
+          docker logout ghcr.io
+          echo "Published $IMAGE:${{ steps.version.outputs.version }}" >> "$GITHUB_STEP_SUMMARY"
