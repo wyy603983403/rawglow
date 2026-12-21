@@ -33,13 +33,14 @@ print(f.install_darktable(Path('$RAWGLOW_DARKTABLE_ROOT'))[0])" \
  && (LD_LIBRARY_PATH="$tree/usr/lib:$tree/usr/lib/x86_64-linux-gnu:$tree/usr/lib/darktable" \
        ldd "$tree/usr/bin/darktable-cli" "$tree"/usr/lib/darktable/*.so 2>/dev/null \
        | grep "not found" | sort -u || true) \
- && "$(find "$RAWGLOW_DARKTABLE_ROOT" -maxdepth 2 -type f -name darktable-cli)" --version
+ && "$(find "$RAWGLOW_DARKTABLE_ROOT" -maxdepth 2 -type f -name darktable-cli)" --version \
+ && useradd --create-home --uid 1000 rawglow \
+ && chown -R rawglow:rawglow "$RAWGLOW_DARKTABLE_ROOT"
 
 # The look lane records the code commit, so the image carries a clean git checkout.
 COPY . /app
 RUN git config --system --add safe.directory /app \
- && test -z "$(git -C /app status --porcelain)" \
- && useradd --create-home --uid 1000 rawglow
+ && test -z "$(git -C /app status --porcelain)"
 
 COPY docker/entrypoint.sh /usr/local/bin/rawglow
 USER rawglow
