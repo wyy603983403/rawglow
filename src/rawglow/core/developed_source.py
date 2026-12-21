@@ -73,10 +73,14 @@ def read_capture_metadata(path, fallback):
             return value[0] / value[1]
 
         iso = exif.get('ISOSpeedRatings')
+        make = tag_value(271)
+        if iso is None and isinstance(make, str) and make.strip().lower().startswith('panasonic'):
+            # RW2 keeps ISO in Panasonic's own IFD0 tag 0x0017, not in the EXIF IFD.
+            iso = tag_value(23)
         effective_iso = exif.get('RecommendedExposureIndex')
         if iso is not None and effective_iso is not None and iso != effective_iso:
             raise ValueError('ambiguous original ISO; requires explicit sensitivity interpretation')
-        direct = {'make': tag_value(271), 'model': tag_value(272),
+        direct = {'make': make, 'model': tag_value(272),
                   'iso': iso, 'lens': exif.get('LensModel'),
                   'focal_mm': rational('FocalLength'), 'aperture': rational('FNumber'),
                   'exposure_s': rational('ExposureTime'),
