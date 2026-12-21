@@ -1,6 +1,6 @@
-import sys
 """Real TIFF/PNG fixtures and actual resume/upload orchestration, no GPU claims."""
 
+import sys
 import hashlib
 import json
 from types import SimpleNamespace
