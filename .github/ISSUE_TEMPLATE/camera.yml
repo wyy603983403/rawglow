@@ -1,0 +1,34 @@
+name: 相机支持 / Camera support
+description: 你的相机能用或不能用 / Your camera works, or does not
+labels: [camera]
+body:
+  - type: input
+    id: camera
+    attributes:
+      label: 相机型号和 RAW 格式 / Camera model and RAW format
+      placeholder: "Nikon Z f, NEF lossless compressed"
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: 结果 / Result
+      options: ["能用 / Works", "能出片但颜色或曝光不对 / Finishes but looks wrong", "报错 / Fails"]
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: RawGlow 版本和运行方式 / version and platform
+      placeholder: "0.1.0, Docker"
+  - type: textarea
+    id: details
+    attributes:
+      label: 详情 / Details
+      description: 报错信息，或者哪里看起来不对 / The error, or what looks wrong
+  - type: checkboxes
+    id: sample
+    attributes:
+      label: 样片 / Sample
+      options:
+        - label: 我愿意把一张不含人物的样片以 CC0 公开到 https://raw.pixls.us/ ，方便加进自动测试 / I can upload a CC0 sample without people to raw.pixls.us for CI
