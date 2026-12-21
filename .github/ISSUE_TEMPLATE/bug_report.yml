@@ -1,0 +1,53 @@
+name: 出错了 / Bug report
+description: 程序报错、崩溃，或者输出明显不对 / An error, a crash, or clearly wrong output
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请不要上传你不想公开的照片。需要样片时，我们会另外联系你。
+        Please do not attach photos you do not want to make public.
+  - type: input
+    id: version
+    attributes:
+      label: RawGlow 版本 / version
+      description: "`pip show rawglow`，或 Docker 镜像标签 / or the Docker image tag"
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: 运行方式 / How you run it
+      options: [Docker, Linux, macOS, Windows]
+    validations:
+      required: true
+  - type: input
+    id: camera
+    attributes:
+      label: 相机和镜头 / Camera and lens
+      placeholder: "Sony A7 IV + FE 85mm F1.8"
+  - type: textarea
+    id: command
+    attributes:
+      label: 运行的命令 / Command
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: 发生了什么，你期望什么 / What happened, and what you expected
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: "`rawglow doctor` 的输出 / output"
+      render: shell
+  - type: textarea
+    id: log
+    attributes:
+      label: 报错信息 / Error output
+      description: 终端里最后几十行，或 jobs/ 下对应照片的 JSON / The last lines of output, or the photo's JSON under jobs/
+      render: shell
