@@ -17,6 +17,7 @@ cuda = [
 scene = [
     "torch>=2.2,<3",
     "transformers",
+    "scipy>=1.11,<2",
 ]
 dev = [
     "pytest==8.3.4",

@@ -30,7 +30,7 @@ jobs:
           docker images rawglow:test
       - name: End-to-end look on a public-domain RAW
         run: |
-          set -eux
+          set -euxo pipefail
           mkdir -p e2e/raw e2e/out e2e/models
           # Sony ILCE-7M3 sample from raw.pixls.us, CC0 public domain.
           curl -fsSL -o e2e/raw/sample.ARW \

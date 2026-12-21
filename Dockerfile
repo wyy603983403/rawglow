@@ -22,7 +22,7 @@ WORKDIR /app
 COPY requirements/colab-look-cp312.lock requirements/
 RUN pip install --require-hashes --no-deps -r requirements/colab-look-cp312.lock \
  && pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.4,<3" \
- && pip install "transformers==4.57.3"
+ && pip install "transformers==4.57.3" "scipy>=1.11,<2"
 
 # darktable 5.6.2: official AppImage, SHA256-verified, extracted without FUSE.
 COPY src/rawglow/frontend_install.py /tmp/frontend_install.py
