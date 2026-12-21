@@ -16,6 +16,10 @@ VIVID_POLICY = "camera-jpeg-vivid-clothing-chroma-v1"
 CAMERA_CUTOFF = 0.06
 MAX_RATIO = 1.30
 VIVID_MAX_RATIO = 1.20
+# A black-and-white camera JPEG (film simulations such as ACROS, "Monochrome" picture
+# styles) carries no colour to compare with. JPEG stores such previews with neutral
+# chroma, so even its most colourful pixels stay within this OKLab distance of grey.
+MONOCHROME_CHROMA = 0.008
 
 
 class AlignmentError(ValueError):
@@ -52,11 +56,21 @@ def embedded_camera_jpeg(binary, raw_path):
         if icc:
             rgb = ImageCms.profileToProfile(rgb, ImageCms.ImageCmsProfile(io.BytesIO(icc)),
                                             ImageCms.createProfile("sRGB"), outputMode="RGB")
-        return np.asarray(rgb)
+        rgb = np.asarray(rgb)
+        if is_monochrome(rgb):
+            raise AlignmentError("embedded camera JPEG is black and white, not a colour reference")
+        return rgb
     except AlignmentError:
         raise
     except (subprocess.SubprocessError, ImageCms.PyCMSError, OSError, ValueError) as exc:
         raise AlignmentError(f"embedded camera JPEG could not be read ({type(exc).__name__})") from exc
+
+def is_monochrome(rgb):
+    """True when even the most colourful 1% of a (subsampled) sRGB image is grey."""
+    step = max(1, max(rgb.shape[:2]) // 512)
+    chroma = np.linalg.norm(oklab(rgb[::step, ::step].reshape(-1, 3), 255)[:, 1:], axis=1)
+    return float(np.quantile(chroma, .99)) < MONOCHROME_CHROMA
+
 
 def _resize_matrix(source, destination):
     sx, sy = np.array(destination, dtype=np.float64) / source
