@@ -43,7 +43,9 @@ jobs:
             rawglow:test look /in /out --models /models --cpu-budget 4 | tee e2e/report.json
           python3 - <<'PY'
           import json, pathlib
-          report = json.loads(pathlib.Path("e2e/report.json").read_text())
+          lines = pathlib.Path("e2e/report.json").read_text().splitlines()
+          start = max(i for i, line in enumerate(lines) if line == "{")
+          report = json.loads("\n".join(lines[start:]))
           assert report["failed"] == [] and len(report["completed"]) == 1, report
           assert report["quality_approved"] is False
           tifs = list(pathlib.Path("e2e/out/jobs").rglob("*.tif"))
