@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import subprocess
+import os
 from pathlib import Path
 
 import pytest
@@ -24,7 +25,8 @@ def test_build_command_uses_argv_and_memory_library(tmp_path: Path) -> None:
         options=ExportOptions(style="natural portrait", width=2048),
     )
     assert isinstance(command, list)
-    assert command[:4] == ["darktable-cli", str(source), str(xmp), str(output)]
+    expected_output = output.as_posix() if os.name == "nt" else str(output)
+    assert command[:4] == ["darktable-cli", str(source), str(xmp), expected_output]
     assert command[-3:] == ["--core", "--library", ":memory:"]
     assert "natural portrait" in command
 
