@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import cv2
 import numpy as np
+import pytest
 from PIL import Image
 
 from rawglow import clothing_colour as colour
@@ -115,3 +116,30 @@ def test_reads_embedded_jpeg_and_uses_raw_orientation_if_needed(monkeypatch):
                         lambda args, **kwargs: SimpleNamespace(stdout=outputs[args[2] if args[1] == "-b" else args[1]]))
     result = colour.embedded_camera_jpeg("test-exiftool", "image.ARW")
     assert result.shape == (96, 64, 3)
+
+
+def _preview(monkeypatch, image):
+    buffer = BytesIO()
+    image.save(buffer, "JPEG", quality=95)
+    outputs = {"-PreviewImage": buffer.getvalue(), "-s3": b"1\n"}
+    monkeypatch.setattr("subprocess.run",
+                        lambda args, **kwargs: SimpleNamespace(stdout=outputs[args[2] if args[1] == "-b" else args[1]]))
+
+
+def test_black_and_white_camera_jpeg_is_not_a_colour_reference(monkeypatch):
+    grey = np.tile(np.linspace(0, 255, 96, dtype=np.uint8), (64, 1))
+    _preview(monkeypatch, Image.fromarray(np.dstack([grey] * 3)))
+    with pytest.raises(colour.AlignmentError, match="black and white"):
+        colour.embedded_camera_jpeg("test-exiftool", "image.RAF")
+    _preview(monkeypatch, Image.fromarray(grey, "L"))
+    with pytest.raises(colour.AlignmentError, match="black and white"):
+        colour.embedded_camera_jpeg("test-exiftool", "image.RAF")
+
+
+def test_muted_colour_camera_jpeg_is_still_a_reference(monkeypatch):
+    rng = np.random.default_rng(0)
+    base = np.full((64, 96, 3), (120, 124, 130), np.uint8)
+    base[40:, 60:] = (170, 120, 100)  # one small patch of skin-like colour
+    noisy = np.clip(base + rng.integers(-3, 4, base.shape), 0, 255).astype(np.uint8)
+    _preview(monkeypatch, Image.fromarray(noisy))
+    assert colour.embedded_camera_jpeg("test-exiftool", "image.ARW").shape == (64, 96, 3)
