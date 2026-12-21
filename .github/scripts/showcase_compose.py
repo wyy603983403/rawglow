@@ -1,4 +1,8 @@
-"""Put darktable's default render and RawGlow's master side by side as one JPEG."""
+"""Put renders of one photo side by side as one JPEG.
+
+Usage: showcase_compose.py OUT IMAGE [IMAGE ...]
+Each IMAGE is a JPEG/PNG or a 16-bit sRGB TIFF master; all are scaled to one height.
+"""
 import sys
 from pathlib import Path
 
@@ -10,11 +14,13 @@ HEIGHT = 1400
 GAP = 16
 
 
-def load_master(path: Path) -> Image.Image:
-    rgb = tifffile.imread(path)
-    if rgb.dtype == np.uint16:
-        rgb = (rgb.astype(np.float32) / 257.0).round().astype(np.uint8)
-    return Image.fromarray(rgb[..., :3])
+def load(path: Path) -> Image.Image:
+    if path.suffix.lower() in {".tif", ".tiff"}:
+        rgb = tifffile.imread(path)
+        if rgb.dtype == np.uint16:
+            rgb = (rgb.astype(np.float32) / 257.0).round().astype(np.uint8)
+        return Image.fromarray(rgb[..., :3])
+    return Image.open(path).convert("RGB")
 
 
 def fit(image: Image.Image) -> Image.Image:
@@ -22,13 +28,15 @@ def fit(image: Image.Image) -> Image.Image:
     return image.resize((width, HEIGHT), Image.Resampling.LANCZOS)
 
 
-def main(before: str, master: str, out: str) -> None:
-    left, right = fit(Image.open(before).convert("RGB")), fit(load_master(Path(master)))
-    sheet = Image.new("RGB", (left.width + GAP + right.width, HEIGHT), "white")
-    sheet.paste(left, (0, 0))
-    sheet.paste(right, (left.width + GAP, 0))
+def main(out: str, *images: str) -> None:
+    tiles = [fit(load(Path(p))) for p in images]
+    sheet = Image.new("RGB", (sum(t.width for t in tiles) + GAP * (len(tiles) - 1), HEIGHT), "white")
+    x = 0
+    for tile in tiles:
+        sheet.paste(tile, (x, 0))
+        x += tile.width + GAP
     sheet.save(out, quality=88, optimize=True, progressive=True)
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:4])
+    main(*sys.argv[1:])
