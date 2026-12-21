@@ -30,16 +30,15 @@ jobs:
         timeout-minutes: 15
         run: |
           $ErrorActionPreference = "Stop"
-          Invoke-WebRequest -Uri https://github.com/darktable-org/darktable/releases/download/release-5.6.2/darktable-5.6.2-win64.exe -OutFile dt.exe
-          $hash = (Get-FileHash dt.exe -Algorithm SHA256).Hash.ToLower()
+          Invoke-WebRequest -Uri https://github.com/darktable-org/darktable/releases/download/release-5.6.2/darktable-5.6.2-win64.exe -OutFile "$env:RUNNER_TEMP\dt.exe"
+          $hash = (Get-FileHash "$env:RUNNER_TEMP\dt.exe" -Algorithm SHA256).Hash.ToLower()
           if ($hash -ne "7f7a1eabcd0a1b548dcfacac842c8203fc85a4175697fb09f90bb891c8931edd") { throw "darktable installer SHA-256 mismatch: $hash" }
           # The official installer is Inno Setup (not NSIS): unattended flags below.
-          $p = Start-Process -FilePath .\dt.exe -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/ALLUSERS", "/DIR=C:\darktable", "/LOG=dt-install.log" -Wait -PassThru
-          if (Test-Path dt-install.log) { Get-Content dt-install.log -Tail 15 }
+          $p = Start-Process -FilePath "$env:RUNNER_TEMP\dt.exe" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/ALLUSERS", "/DIR=C:\darktable", "/LOG=$env:RUNNER_TEMP\dt-install.log" -Wait -PassThru
+          Get-Content "$env:RUNNER_TEMP\dt-install.log" -Tail 5
           if ($p.ExitCode -ne 0) { throw "installer exit code $($p.ExitCode)" }
           if (-not (Test-Path C:\darktable\bin\darktable-cli.exe)) { Get-ChildItem C:\darktable -Recurse -Depth 1 | Select-Object -First 30; throw "darktable-cli.exe not found" }
           "C:\darktable\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
-          Remove-Item dt.exe
       - name: Install ExifTool and Python dependencies
         timeout-minutes: 20
         run: |
@@ -55,6 +54,7 @@ jobs:
           darktable-cli.exe --version | head -3
           exiftool -ver
           python -m rawglow doctor
+          git status --porcelain --ignored
       - name: End-to-end look on a public-domain RAW
         timeout-minutes: 45
         env:
