@@ -65,6 +65,16 @@ def test_camera_alignment_accepts_a_16_9_preview_of_a_3_2_master():
     assert valid[430].all() and not valid[0].any() and not valid[-1].any()
 
 
+def test_thin_uncovered_border_still_compares_with_the_preview_edge():
+    # A preview 3% narrower than the master leaves a ~1.5% border on every side.
+    camera = np.zeros((300, 400, 3), np.uint8)
+    warp = np.float64([[.97 * 1000 / 400, 0, 15], [0, .97 * 1000 / 400, 11]])
+    valid = colour.camera_valid(camera.shape, warp, (1000, 750))
+    assert valid.all()
+    far = colour.camera_valid(camera.shape, np.float64([[1, 0, 300], [0, 1, 200]]), (1000, 750))
+    assert not far[0].any() and far[400, 500]
+
+
 def test_camera_alignment_rejects_a_different_scene():
     master = _scene(1).astype(np.uint16) * 257
     with pytest.raises(colour.AlignmentError):

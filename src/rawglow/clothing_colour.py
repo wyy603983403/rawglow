@@ -84,6 +84,11 @@ def _resize_matrix(source, destination):
 MAX_SCALE_DIFF = 0.12
 MAX_ROTATION = 0.01
 MIN_COVERAGE = 0.75
+# Master pixels this close (as a fraction of the preview's long edge) outside the
+# preview still compare with its nearest edge pixel. Without this the thin border
+# a slightly narrower preview leaves (or the bands of a 16:9 preview of a 3:2
+# frame) would keep the unguarded colour and show as a seam.
+EDGE_MARGIN = 0.06
 
 
 def align_camera(camera, master):
@@ -111,8 +116,9 @@ def align_camera(camera, master):
             raise AlignmentError("too few matching camera JPEG landmarks")
         a = np.float32([ka[m.queryIdx].pt for m in good])
         b = np.float32([kb[m.trainIdx].pt for m in good])
-        # One preview pixel spans k grid pixels; allow 1.5 of them of JPEG blur.
-        affine, inliers = cv2.estimateAffinePartial2D(a, b, ransacReprojThreshold=max(2.0, 1.5 * k))
+        # 3 grid px (0.3% of the frame), or 1.5 preview pixels when the preview is small:
+        # motion blur and low light leave clean fits with ~2 px median residuals.
+        affine, inliers = cv2.estimateAffinePartial2D(a, b, ransacReprojThreshold=max(3.0, 1.5 * k))
     except cv2.error as exc:
         raise AlignmentError("camera JPEG registration could not be computed") from exc
     count = int(inliers.sum()) if inliers is not None else 0
@@ -160,14 +166,22 @@ def in_gamut_linear(lab):
     return linear
 
 
+def camera_valid(camera_shape, matrix, size):
+    """Master pixels inside the warped preview, widened by EDGE_MARGIN."""
+    ch, cw = camera_shape[:2]
+    m = round(EDGE_MARGIN * max(ch, cw))
+    padded = (np.vstack((np.asarray(matrix, np.float64), (0, 0, 1)))
+              @ np.float64([[1, 0, -m], [0, 1, -m], [0, 0, 1]]))[:2]
+    return cv2.warpAffine(np.ones((ch + 2 * m, cw + 2 * m), np.uint8), padded, size,
+                          flags=cv2.INTER_NEAREST, borderValue=0).astype(bool)
+
+
 def camera_rgb_strip(camera, warp, width, top, bottom):
     matrix = warp.copy()
     matrix[1, 2] -= top
     rgb = cv2.warpAffine(camera, matrix, (width, bottom - top), flags=cv2.INTER_LINEAR,
                          borderMode=cv2.BORDER_REPLICATE)
-    valid = cv2.warpAffine(np.ones(camera.shape[:2], np.uint8), matrix, (width, bottom - top),
-                           flags=cv2.INTER_NEAREST, borderValue=0).astype(bool)
-    return rgb, valid
+    return rgb, camera_valid(camera.shape, matrix, (width, bottom - top))
 
 
 def camera_chroma_strip(camera, warp, width, top, bottom):
