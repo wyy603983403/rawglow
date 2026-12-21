@@ -13,7 +13,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends git libimage-exiftool-perl ca-certificates \
-      libgl1 libglib2.0-0 libgomp1 \
+      libgl1 libglib2.0-0 libgomp1 libgtk-3-0 libfribidi0 liblcms2-2 \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
@@ -29,7 +29,11 @@ COPY src/rawglow/frontend_install.py /tmp/frontend_install.py
 RUN cd /tmp && python -c "from pathlib import Path; import frontend_install as f; \
 print(f.install_darktable(Path('$RAWGLOW_DARKTABLE_ROOT'))[0])" \
  && rm /tmp/frontend_install.py \
- && "$(find "$RAWGLOW_DARKTABLE_ROOT" -maxdepth 2 -name darktable-cli)" --version
+ && tree="$(find "$RAWGLOW_DARKTABLE_ROOT" -maxdepth 2 -name squashfs-root)" \
+ && (LD_LIBRARY_PATH="$tree/usr/lib:$tree/usr/lib/x86_64-linux-gnu:$tree/usr/lib/darktable" \
+       ldd "$tree/usr/bin/darktable-cli" "$tree"/usr/lib/darktable/*.so 2>/dev/null \
+       | grep "not found" | sort -u || true) \
+ && "$(find "$RAWGLOW_DARKTABLE_ROOT" -maxdepth 2 -type f -name darktable-cli)" --version
 
 # The look lane records the code commit, so the image carries a clean git checkout.
 COPY . /app
