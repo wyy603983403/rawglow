@@ -27,8 +27,10 @@ STRUCTURAL_TAGS = {
 # Sony RAW lens-correction tables that Darktable passes through into IFD0. They only
 # mean something to a RAW developer, and exiftool cannot write them; they are listed
 # as not carried in every image's record rather than silently dropped.
+# Tags that describe the RAW data and that exiftool cannot write into a TIFF master:
+# Sony lens-correction arrays and the DNG-only NoiseReductionApplied (Apple ProRAW).
 RAW_ONLY_TAGS = {"ChromaticAberrationCorrParams", "DistortionCorrParams",
-                 "VignettingCorrParams"}
+                 "VignettingCorrParams", "NoiseReductionApplied"}
 FLOAT_REL_TOLERANCE = 1e-3  # rational re-encoding of ordinary float tags
 # APEX-encoded tags (log2 scale) lose more precision when exiftool rewrites the rational:
 # 1% of an f-number is under 1/70 stop, photographically irrelevant.

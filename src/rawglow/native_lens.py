@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import hashlib
 import re
-import shutil
 import sqlite3
 import struct
 import subprocess
@@ -219,7 +218,10 @@ def export_lens_corrected(source, destination, *, options, timeout=None,
         with tempfile.TemporaryDirectory(prefix='lens-', dir=destination.parent) as temporary:
             directory = Path(temporary)
             raw = directory / source.name
-            shutil.copyfile(source, raw)
+            # Same bytes, except DNG raw data darktable cannot decode (Apple ProRAW).
+            from .dng_transcode import copy_for_darktable
+
+            transcode = copy_for_darktable(source, raw)
             metadata = read_lens_metadata(raw)
             embedded = sony_embedded_status(metadata)
             # Known missing/invalid Sony ARW arrays use Lensfun explicitly.
@@ -279,6 +281,8 @@ def export_lens_corrected(source, destination, *, options, timeout=None,
 
                 native_profiled_denoise.insert_history(library, profiled_denoise)
             render(destination)
+            if transcode is not None:
+                audit['source_transcode'] = transcode
             if audit.get('lens_applied') is False:
                 if profiled_denoise is not None:
                     audit['profiled_denoise'] = native_profiled_denoise.verify_export(logs['native'])
@@ -292,6 +296,8 @@ def export_lens_corrected(source, destination, *, options, timeout=None,
                                            'lensfun' if known_lensfun else 'darktable_embedded_or_lensfun'),
                          method_basis='IFD evidence and upstream auto-selection; CPU lens10 execution',
                          quality_approved=False)
+            if transcode is not None:
+                audit['source_transcode'] = transcode
             if profiled_denoise is not None:
                 audit['profiled_denoise'] = native_profiled_denoise.verify_export(logs['native'])
             return audit

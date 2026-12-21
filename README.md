@@ -35,7 +35,7 @@
 | 奥林巴斯 | E-M1 Mark III（ORF） | 通过 |
 | 宾得 | K-3 Mark III（PEF） | 通过 |
 | 谷歌 | Pixel 7 Pro（DNG） | 通过 |
-| 苹果 | iPhone 12 Pro ProRAW（DNG） | **暂不支持** |
+| 苹果 | iPhone 12 Pro ProRAW（DNG） | 通过（自动转成 darktable 能读的无压缩 DNG，像素不变） |
 
 其他机型只要 darktable 能打开，一般也能用。镜头不在 [Lensfun](https://lensfun.github.io/) 镜头库里时，会跳过镜头校正、照常出片，并在记录里写明。
 
@@ -141,7 +141,7 @@ Originals are read only. Passing all checks does not mean the photo looks good: 
 
 **Requirements:** Python 3.10–3.12, darktable 5.6.2, ExifTool, and a git clone (each run records the code commit). Model weights are not in the repository: `rawglow models download ./models` fetches them from upstream and verifies every SHA-256 (add `--no-scene` to skip OneFormer, `--no-portrait` to skip the 1.1 GB face-retouch models and then run `look --retouch off`).
 
-**Cameras:** CI finishes a CC0 sample from Sony, Canon (CR2, CR3), Nikon, Fujifilm (X-Trans), Panasonic, Olympus, Pentax and Google Pixel DNG on every change. iPhone ProRAW is not supported yet. Lenses missing from Lensfun are skipped and recorded, not fatal.
+**Cameras:** CI finishes a CC0 sample from Sony, Canon (CR2, CR3), Nikon, Fujifilm (X-Trans), Panasonic, Olympus, Pentax, Google Pixel DNG and iPhone ProRAW on every change. Apple ProRAW, whose compression darktable cannot decode, is rewritten losslessly to an uncompressed DNG copy first. Lenses missing from Lensfun are skipped and recorded, not fatal.
 
 **Platforms:** Linux is fully validated, including NVIDIA CUDA. macOS runs on CPU. On Windows, use Docker or WSL2 for now. CI runs the test suite on Linux, macOS and Windows.
 
