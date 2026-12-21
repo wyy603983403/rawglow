@@ -66,6 +66,7 @@ jobs:
           time darktable-cli.exe "$W\\sony.ARW" "$W\\.out-b.tif" --width 32 --height 32 --core --library :memory: --disable-opencl --configdir "$W\\cfg2" --cachedir "$W\\cache2" 2>&1 | tail -5; echo "exit ${PIPESTATUS[0]}"
           ls -la "$P"; ls "$P/cfg" | head; find "$P" -name "*.tif"
           cat "$P/cfg/"*.log 2>/dev/null | tail -20; ls "$LOCALAPPDATA/darktable" 2>/dev/null | head
+      - name: End-to-end look on a public-domain RAW
         timeout-minutes: 45
         env:
           PYTHONPATH: src
