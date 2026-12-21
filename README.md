@@ -120,6 +120,10 @@ docker run --rm -v "$PWD/raw:/in:ro" -v "$PWD/out:/out" -v "$PWD/models:/models:
 
 每次改动代码，GitHub 都会构建这个镜像，并用一张公有领域（CC0）的样片从头到尾跑一遍。
 
+## 参与
+
+欢迎报问题、报告你的相机能不能用、提交代码，见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+
 ## 许可证
 
 拾光自己的代码使用 [MIT 许可证](LICENSE)。
@@ -164,5 +168,7 @@ rawglow doctor
 rawglow models download ./models
 rawglow look RAW_DIR OUT_DIR --models MODELS_DIR
 ```
+
+**Contributing:** see [CONTRIBUTING.md](CONTRIBUTING.md). Camera reports, including "it works", are welcome.
 
 **License:** MIT for RawGlow's own code. darktable is a separate GPL-3.0 program that RawGlow calls at run time; RawGlow's source contains none of its code and is not affiliated with the darktable project. The Docker image contains the unmodified official darktable build; see [docker/THIRD_PARTY.md](docker/THIRD_PARTY.md) for its source code.
