@@ -13,6 +13,7 @@ import sqlite3
 import struct
 import subprocess
 import tempfile
+from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 
@@ -140,7 +141,7 @@ def add_lens_to_library(library, metadata, *, vignette_only=False, prefer_embedd
     embedded = sony_embedded_status(metadata)
     method = 'embedded_metadata' if embedded['available'] or prefer_embedded else 'lensfun'
     params = lens_v10_parameters(method, vignette_only=vignette_only)
-    with sqlite3.connect(library) as db:
+    with closing(sqlite3.connect(library)) as db, db:  # closed: Windows locks open files
         images = db.execute('select id, history_end from images').fetchall()
         if len(images) != 1:
             raise ValueError('fresh one-image research library required')
@@ -179,7 +180,7 @@ def add_lens_to_library(library, metadata, *, vignette_only=False, prefer_embedd
 
 def remove_lens_from_library(library):
     """Undo :func:`add_lens_to_library`: drop the trailing lens history entry."""
-    with sqlite3.connect(Path(library).resolve(strict=True)) as db:
+    with closing(sqlite3.connect(Path(library).resolve(strict=True))) as db, db:  # closed: Windows locks open files
         imgid, end = db.execute('select id, history_end from images').fetchone()
         last = db.execute('select num, operation from history where imgid=? and num=?',
                           (imgid, end - 1)).fetchone()
