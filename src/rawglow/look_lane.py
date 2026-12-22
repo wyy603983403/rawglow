@@ -137,11 +137,22 @@ def carry_metadata(tool, developed: Path, master: Path) -> dict:
             "has_xmp": any(k.startswith("XMP") for k in compared)}
 
 
+def _decimal(value):
+    """exiftool -j prints long-precision numbers as strings ("0.00833046070813607")."""
+    if isinstance(value, str) and any(c in value for c in ".eE"):
+        try:
+            return float(value)
+        except ValueError:
+            return value
+    return value
+
+
 def _same(a, b, tolerance: float = FLOAT_REL_TOLERANCE) -> bool:
     if isinstance(a, bool) or isinstance(b, bool):
         return type(a) is type(b) and a == b
     if a == b:
         return True
+    a, b = _decimal(a), _decimal(b)
     if (isinstance(a, float) or isinstance(b, float)) and all(
             isinstance(v, (int, float)) and not isinstance(v, bool) for v in (a, b)):
         return abs(a - b) <= tolerance * max(abs(a), abs(b))
