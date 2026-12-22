@@ -56,7 +56,7 @@ def embedded_camera_jpeg(binary, raw_path):
         if icc:
             rgb = ImageCms.profileToProfile(rgb, ImageCms.ImageCmsProfile(io.BytesIO(icc)),
                                             ImageCms.createProfile("sRGB"), outputMode="RGB")
-        rgb = np.asarray(rgb)
+        rgb = trim_black_border(np.asarray(rgb))
         if is_monochrome(rgb):
             raise AlignmentError("embedded camera JPEG is black and white, not a colour reference")
         return rgb
@@ -64,6 +64,24 @@ def embedded_camera_jpeg(binary, raw_path):
         raise
     except (subprocess.SubprocessError, ImageCms.PyCMSError, OSError, ValueError) as exc:
         raise AlignmentError(f"embedded camera JPEG could not be read ({type(exc).__name__})") from exc
+
+def trim_black_border(rgb, level=16, share=.005):
+    """Drop black letterbox bands some phones (Pixel 6) put around the preview.
+
+    A band is an edge row or column with under 0.5% of pixels above ``level``.
+    Trimming a genuinely black edge of the scene is harmless: registration fits
+    the remaining preview, and master pixels outside it are marked invalid.
+    """
+    bright = rgb.max(axis=2) > level
+    rows = np.flatnonzero(bright.mean(axis=1) >= share)
+    cols = np.flatnonzero(bright.mean(axis=0) >= share)
+    if not len(rows) or not len(cols):
+        return rgb
+    top, bottom, left, right = rows[0], rows[-1] + 1, cols[0], cols[-1] + 1
+    if (bottom - top) * 2 < rgb.shape[0] or (right - left) * 2 < rgb.shape[1]:
+        return rgb
+    return rgb[top:bottom, left:right]
+
 
 def is_monochrome(rgb):
     """True when even the most colourful 1% of a (subsampled) sRGB image is grey."""
