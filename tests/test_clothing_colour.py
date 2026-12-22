@@ -75,6 +75,17 @@ def test_thin_uncovered_border_still_compares_with_the_preview_edge():
     assert not far[0].any() and far[400, 500]
 
 
+def test_black_letterbox_around_a_phone_preview_is_trimmed():
+    scene = _scene()[:300, :400]
+    boxed = np.zeros((380, 520, 3), np.uint8)
+    boxed[40:340, 60:460] = scene
+    boxed[0, :2] = 200           # a stray bright pixel in the band is ignored
+    assert np.array_equal(colour.trim_black_border(boxed), scene)
+    dark = np.zeros((300, 400, 3), np.uint8)
+    dark[:, :100] = scene[:, :100]       # mostly black scene: kept whole
+    assert colour.trim_black_border(dark).shape == dark.shape
+
+
 def test_camera_alignment_rejects_a_different_scene():
     master = _scene(1).astype(np.uint16) * 257
     with pytest.raises(colour.AlignmentError):
