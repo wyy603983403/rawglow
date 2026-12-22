@@ -197,6 +197,14 @@ def test_float_tolerance_is_only_for_rational_reencoding():
     assert not look_lane._same(True, 1.0)
 
 
+def test_long_decimal_strings_from_exiftool_compare_as_numbers():
+    # Pixel 6 DNG: exiftool -j writes ShutterSpeedValue as a string.
+    assert look_lane._same("0.00833046070813607", "0.00833046070236183", look_lane.APEX_REL_TOLERANCE)
+    assert look_lane._same("0.00833046070813607", 0.0083304607)
+    assert not look_lane._same("0.0083", "0.0091")
+    assert not look_lane._same("0232", "0230") and not look_lane._same("1.0 beta", "1.0 betb")
+
+
 def test_apex_tags_get_a_wider_but_still_tight_tolerance():
     assert look_lane._same(1.8, 1.79, look_lane.APEX_REL_TOLERANCE)
     assert not look_lane._same(1.8, 1.79)                       # ordinary float tolerance
