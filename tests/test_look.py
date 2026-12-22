@@ -262,6 +262,23 @@ def test_yellow_statue_face_is_not_lifted_but_a_dark_skin_face_is():
             assert np.array_equal(out, plain)
 
 
+def test_red_lit_face_is_lifted_but_a_green_face_is_not():
+    # Stage light or red food pushes real skin to about -10 deg; a green railing
+    # detected as a face stays outside the skin window.
+    params = {**look.LOOK_V1, "contrast": 0.0, "clarity": 0.0, "cloud_clarity": 0.0,
+              "shadow_lift_ev": 0.0}
+    face = {"x": 80.0, "y": 60.0, "w": 40.0, "h": 50.0}
+    for colour, lifted in (((11000, 5500, 8000), True), ((6000, 11000, 7000), False)):
+        image = np.full((200, 200, 3), 60000, np.uint16)
+        image[60:200, 70:130] = colour
+        _, audit = look.apply_look(image, params, faces=[face])
+        record = audit["faces"][0]
+        if lifted:
+            assert record["ev"] > 0.5 and "skipped" not in record
+        else:
+            assert record["skipped"] == "non_skin_hue" and record["ev"] == 0.0
+
+
 def test_matte_keeps_fill_light_off_the_background():
     image = np.full((200, 200, 3), 9000, np.uint16)       # dark person AND dark background
     face = {"x": 80.0, "y": 40.0, "w": 40.0, "h": 50.0}
