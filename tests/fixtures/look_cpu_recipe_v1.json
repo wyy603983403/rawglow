@@ -5,7 +5,7 @@
     "sha256": "a9fb3124c734be28c04b7179f315d178372f9e02084af55e7917e6fa720f7b2f",
     "scope": "Frozen main CPU wrapper and pre-cache look in the current dependency environment; current pixel/metadata algorithms remain source-bound below.",
     "shared_source_sha256": {
-      "src/rawglow/look.py": "ecf2ab97c5b6b4aa05c25913add0f56890d30a076db68bc4ef96d8387b621f1d",
+      "src/rawglow/look.py": "ee1ef8790e23ac046b3805eafefb72b1c3bb8daa9478b878cbc401ea10f4064a",
       "src/rawglow/look_lane.py": "8a226288f16a5e8dcbef88f97fc0e64bf6eb02cab854b4814d7f74165d31e967"
     }
   },
