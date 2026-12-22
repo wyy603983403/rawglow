@@ -263,8 +263,10 @@ def validate_regional_chroma(params):
 
 # A detected "face" whose core is clearly coloured outside skin hues (a yellow
 # cartoon statue, a printed mascot) is not lifted. Grey or very dark cores keep
-# the lift: a backlit face can lose most of its chroma.
-FACE_SKIN_HUE = (15.0, 80.0)
+# the lift: a backlit face can lose most of its chroma. Hues are signed degrees:
+# real faces under red stage light or smeared with red food reach -20 deg, while
+# the yellow statues that motivated the rule sit at 92-96 deg.
+FACE_SKIN_HUE = (-30.0, 80.0)
 FACE_SKIN_MIN_CHROMA = 0.02
 
 
@@ -296,8 +298,9 @@ def _face_lift(luminance, faces, params, core_lab=None):
             lab = core_lab(iy0, iy1, ix0, ix1).reshape(-1, 3)
             a_med, b_med = float(np.median(lab[:, 1])), float(np.median(lab[:, 2]))
             hue = math.degrees(math.atan2(b_med, a_med)) % 360
+            signed = hue - 360 if hue > 180 else hue
             if (math.hypot(a_med, b_med) >= FACE_SKIN_MIN_CHROMA
-                    and not FACE_SKIN_HUE[0] <= hue <= FACE_SKIN_HUE[1]):
+                    and not FACE_SKIN_HUE[0] <= signed <= FACE_SKIN_HUE[1]):
                 record.update(ev=0.0, skipped="non_skin_hue", core_hue_deg=round(hue, 1))
                 continue
         if ev < 0.05:
