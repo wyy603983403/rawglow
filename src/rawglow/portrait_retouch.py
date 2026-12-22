@@ -9,6 +9,22 @@ from . import look
 from .portrait_models import PortraitModels
 
 STRENGTH = {"natural": 0.30, "strong": 0.60}
+# SegFace can label hair over skin (a lit white beard) as skin. Retouching it
+# flattens the strands into a smooth patch, so pixels much less saturated than
+# this face's own skin (OKLab C/L against its 75th percentile) are left alone.
+HAIR_SATURATION = (0.35, 0.6)
+
+
+def skin_saturation_gate(lab, mask):
+    """1 on pixels as saturated as the face's skin, 0 on near-neutral hair."""
+    saturation = np.hypot(lab[..., 1], lab[..., 2]) / np.maximum(lab[..., 0], 0.05)
+    saturation = cv2.GaussianBlur(saturation.astype(np.float32), (0, 0), 1.5)
+    if np.count_nonzero(mask) < 64:
+        return np.ones_like(saturation)
+    reference = float(np.quantile(saturation[mask], 0.75))
+    if reference <= 1e-4:
+        return np.ones_like(saturation)
+    return look._smooth(*HAIR_SATURATION, saturation / np.float32(reference)).astype(np.float32)
 
 
 def spot_offsets(lab, weight, short_side):
@@ -79,9 +95,12 @@ def render(rgb, faces, style, models):
             (yy - fy - fh / 2) / (0.68 * fh)
         ) ** 2 < 1
         mask = (mapped(hard, roi, offset) > 0.5) & inside
-        distance = cv2.distanceTransform(mask.astype(np.uint8), cv2.DIST_L2, 5)
-        blend = np.clip(distance / max(5.0, fw * 0.055), 0, 1) * mapped(skin, roi, offset)
         region = np.s_[y0:y1, x0:x1]
+        lab = look._to_lab(look.srgb_decode(rgb[region].astype(np.float32) / 65535))
+        gate = skin_saturation_gate(lab, mask)
+        mask &= gate > 0.5
+        distance = cv2.distanceTransform(mask.astype(np.uint8), cv2.DIST_L2, 5)
+        blend = np.clip(distance / max(5.0, fw * 0.055), 0, 1) * mapped(skin, roi, offset) * gate
         if min(fw, fh) >= 48 and np.count_nonzero(blend > 0.5) >= 64:
             choose = blend > support[region]
             support[region][choose] = blend[choose]
