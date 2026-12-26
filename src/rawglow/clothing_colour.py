@@ -7,8 +7,8 @@ import subprocess
 import cv2
 import numpy as np
 
-from .look import STRIP, _to_lab, _to_linear, srgb_decode, srgb_encode
-from .people_colour import camera_skin_pixels, face_region
+from .look import STRIP, _smooth, _to_lab, _to_linear, srgb_decode, srgb_encode
+from .people_colour import OVAL_POLICY, camera_skin_pixels, face_oval
 from .scene_sky import PERSON
 
 POLICY = "camera-jpeg-clothing-chroma-v1"
@@ -20,6 +20,9 @@ VIVID_MAX_RATIO = 1.20
 # styles) carries no colour to compare with. JPEG stores such previews with neutral
 # chroma, so even its most colourful pixels stay within this OKLab distance of grey.
 MONOCHROME_CHROMA = 0.008
+# OKLab hue in degrees. Skin and lips lie between the middle two; the outer two end the fade.
+WARM_HUES = (-45, -20, 90, 110)
+WARM_BLUR = 0.02  # of the face width; judges the colour of an area, not of its noise
 
 
 class AlignmentError(ValueError):
@@ -107,6 +110,7 @@ MIN_COVERAGE = 0.75
 # a slightly narrower preview leaves (or the bands of a 16:9 preview of a 3:2
 # frame) would keep the unguarded colour and show as a seam.
 EDGE_MARGIN = 0.06
+EDGE_POLICY = "camera-preview-edge-margin-v1"
 
 
 def align_camera(camera, master):
@@ -159,6 +163,40 @@ def align_camera(camera, master):
                       "coverage": round(float(coverage), 4), "camera_to_master": warp[:2].tolist()}
 
 
+def camera_core_sampler(camera, master):
+    """``look._face_lift`` camera check: OKLab camera JPEG pixels of a master region.
+
+    ``camera()`` returns the shared camera JPEG. It is read and aligned to
+    ``master`` only on the first call, so photographs without a face to confirm
+    pay nothing; afterwards the master is released. Failures raise
+    :class:`look.FaceCameraUnavailable` with the reason.
+    """
+    from .look import FaceCameraUnavailable
+
+    state = {"master": master}
+
+    def sample(y0, y1, x0, x1):
+        if "error" in state:
+            raise FaceCameraUnavailable(state["error"])
+        if "inverse" not in state:
+            try:
+                jpeg = camera()
+                warp, _ = align_camera(jpeg, state.pop("master"))
+            except AlignmentError as exc:
+                state["error"] = str(exc)
+                raise FaceCameraUnavailable(state["error"]) from exc
+            state.update(camera=jpeg, inverse=cv2.invertAffineTransform(np.asarray(warp, np.float64)))
+        inverse = state["inverse"]
+        gx, gy = np.meshgrid(np.linspace(x0, x1 - 1, min(64, x1 - x0)),
+                             np.linspace(y0, y1 - 1, min(64, y1 - y0)))
+        cx = (inverse[0, 0] * gx + inverse[0, 1] * gy + inverse[0, 2]).astype(np.float32)
+        cy = (inverse[1, 0] * gx + inverse[1, 1] * gy + inverse[1, 2]).astype(np.float32)
+        pixels = cv2.remap(state["camera"], cx, cy, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        return oklab(pixels, 255)
+
+    return sample
+
+
 def oklab(rgb, levels):
     return _to_lab(srgb_decode(rgb.astype(np.float32) / levels))
 
@@ -208,20 +246,36 @@ def camera_chroma_strip(camera, warp, width, top, bottom):
     return np.hypot(ab[..., 0], ab[..., 1]), valid
 
 
-def person_support(labels, shape, faces):
+def person_support(labels, shape):
     height, width = shape[:2]
-    support = cv2.resize((labels == PERSON).astype(np.uint8), (width, height),
-                         interpolation=cv2.INTER_NEAREST).astype(bool)
+    return cv2.resize((labels == PERSON).astype(np.uint8), (width, height),
+                      interpolation=cv2.INTER_NEAREST).astype(bool)
+
+
+def warm_face(master, faces):
+    """1 where the look's own colour stays: skin and lips inside the oval of a face.
+
+    Backlit faces are nearly grey in the camera JPEG, so its limit would drain
+    them. Hair, clothing and blue rims in the same box follow the limit.
+    """
+    keep = np.zeros(master.shape[:2], np.float32)
     for face in faces:
-        support[face_region(shape, face)] = False
-    return support
+        region, oval = face_oval(master.shape, face)
+        if not oval.size:
+            continue
+        ab = cv2.GaussianBlur(oklab(master[region], 65535)[..., 1:], (0, 0), max(2.0, WARM_BLUR * float(face["w"])))
+        hue = (np.degrees(np.arctan2(ab[..., 1], ab[..., 0])) + 90) % 360 - 90
+        a, b, c, d = WARM_HUES
+        keep[region] = np.maximum(keep[region], oval * _smooth(a, b, hue) * (1 - _smooth(c, d, hue)))
+    return keep
 
 
 def finish_clothing(master, labels, faces, reference):
     """Update only eligible 16-bit pixels in place, with a recorded N3b fallback."""
     vivid_audit = {"policy": VIVID_POLICY, "max_camera_ratio": VIVID_MAX_RATIO,
                   "eligible_pixels": 0, "changed_pixels": 0}
-    audit = {"policy": POLICY, "camera_cutoff_oklab": CAMERA_CUTOFF, "max_camera_ratio": MAX_RATIO,
+    audit = {"policy": POLICY, "face_policy": OVAL_POLICY,
+             "camera_cutoff_oklab": CAMERA_CUTOFF, "max_camera_ratio": MAX_RATIO,
              "vivid_clothing": vivid_audit}
     if not np.any(labels == PERSON):
         return {**audit, "status": "no_person", "changed_pixels": 0}
@@ -232,7 +286,8 @@ def finish_clothing(master, labels, faces, reference):
         return {**audit, "status": "fallback_n3b", "reason": str(exc), "changed_pixels": 0}
 
     height, width = master.shape[:2]
-    support = person_support(labels, master.shape, faces)
+    keep = warm_face(master, faces)
+    support = person_support(labels, master.shape) & (keep < 1)
     eligible = changed = 0
     for top in range(0, height, STRIP):
         bottom = min(top + STRIP, height)
@@ -254,6 +309,7 @@ def finish_clothing(master, labels, faces, reference):
         amount = np.hypot(lab[:, 1], lab[:, 2])
         cap = MAX_RATIO * camera_c
         cap[vivid] = VIVID_MAX_RATIO * camera_c[vivid]
+        cap += keep[top:bottom][rows, cols] * np.maximum(amount - cap, 0)
         over = amount > cap
         # A small margin absorbs the 16-bit RGB re-encoding error.
         corrected = lab[over]

@@ -6,10 +6,10 @@ import numpy as np
 from .background_chroma import _shared_alignment
 from .clothing_colour import AlignmentError, camera_valid, in_gamut_linear, oklab
 from .look import STRIP, _smooth, srgb_encode
-from .people_colour import camera_skin_pixels, face_region
+from .people_colour import camera_skin_pixels, face_protection
 from .scene_sky import accepted_sky
 
-POLICY = "camera-jpeg-vivid-hue-v1"
+POLICY = "camera-jpeg-vivid-hue-v3"
 FIELD_EDGE = 1600
 CAMERA_CHROMA = (0.04, 0.08)
 MASTER_CHROMA = (0.03, 0.06)
@@ -25,7 +25,7 @@ def _blur(values, sigma):
     return cv2.GaussianBlur(values, (0, 0), sigma)
 
 
-def _field(master, camera, warp, labels, faces):
+def _field(master, camera, warp, labels, faces, matte):
     """Signed hue rotation in radians on a small copy of the photograph."""
     height, width = master.shape[:2]
     scale = min(1.0, FIELD_EDGE / max(height, width))
@@ -47,14 +47,10 @@ def _field(master, camera, warp, labels, faces):
     blocked = ~valid | camera_skin_pixels(cam)
     sky, _ = accepted_sky(labels)
     blocked |= cv2.resize(sky, size, interpolation=cv2.INTER_NEAREST).astype(bool)
-    for face in faces:
-        region = face_region(master.shape, face)
-        rows, cols = (slice(int(np.floor(s.start * f)), int(np.ceil(s.stop * f)))
-                      for s, f in zip(region, (sy, sx)))
-        blocked[rows, cols] = True
+    protected = np.maximum(*face_protection(master.shape, size, faces, labels, matte))
     weight = _smooth(*CAMERA_CHROMA, np.hypot(cam[..., 1], cam[..., 2]))
     weight *= _smooth(*MASTER_CHROMA, np.hypot(cur[..., 1], cur[..., 2]))
-    weight[blocked] = 0
+    weight[blocked | (protected > 0.99)] = 0
     # A neighbourhood whose vivid pixels mostly disagree by more than the fade
     # is a registration error or a deliberate change, so none of it is turned.
     agreed = weight * (1 - _smooth(*np.radians(SHIFT_FADE_DEG), np.abs(shift)))
@@ -62,6 +58,7 @@ def _field(master, camera, warp, labels, faces):
     spread = _blur(weight, FIELD_SIGMA)
     rotation = _blur(weight * shift, FIELD_SIGMA) / np.maximum(spread, 1e-6)
     rotation *= np.maximum(weight, spread) * _blur(1 - blocked.astype(np.float32), NOISE_SIGMA)
+    rotation *= 1 - protected
     rotation[blocked | (spread < 1e-4)] = 0
     sector = (np.degrees(camera_hue) % 360 // (360 / SECTORS)).astype(np.int64)
     active = weight > 0.5
@@ -82,7 +79,7 @@ def _rotate(pixels, angle):
     return np.rint(srgb_encode(in_gamut_linear(lab)) * 65535).astype(np.uint16)
 
 
-def finish_camera_hue(master, labels, faces, reference, *, sky, clothing):
+def finish_camera_hue(master, labels, faces, matte, reference, *, sky, clothing):
     """Correct vivid hues in place after either look backend; skin, faces and sky keep their pixels."""
     audit = {"policy": POLICY, "camera_chroma_ramp": list(CAMERA_CHROMA), "shift_fade_deg": list(SHIFT_FADE_DEG),
              "eligible_pixels": 0, "changed_pixels": 0}
@@ -91,22 +88,19 @@ def finish_camera_hue(master, labels, faces, reference, *, sky, clothing):
         warp, alignment = _shared_alignment(camera, master, sky, clothing)
     except AlignmentError as error:
         return {**audit, "status": "no_reference", "reason": str(error)}
-    rotation, (sx, sy), sectors = _field(master, camera, warp, labels, faces)
+    rotation, (sx, sy), sectors = _field(master, camera, warp, labels, faces, matte)
     audit = {**audit, **alignment, "sectors": sectors}
     threshold = np.radians(MIN_ROTATION_DEG)
     if not (np.abs(rotation) > threshold).any():
         return {**audit, "status": "no_vivid_shift"}
     height, width = master.shape[:2]
-    protected = np.zeros((height, width), bool)
-    for face in faces:
-        protected[face_region(master.shape, face)] = True
     total = peak = 0.0
     for top in range(0, height, STRIP):
         bottom = min(top + STRIP, height)
         grow = np.float64([[1 / sx, 0, (1 / sx - 1) / 2], [0, 1 / sy, (1 / sy - 1) / 2 - top]])
         angles = cv2.warpAffine(rotation, grow, (width, bottom - top), flags=cv2.INTER_LINEAR,
                                 borderMode=cv2.BORDER_REPLICATE)
-        rows, cols = np.nonzero((np.abs(angles) > threshold) & ~protected[top:bottom])
+        rows, cols = np.nonzero(np.abs(angles) > threshold)
         if len(rows) == 0:
             continue
         block = master[top:bottom]
