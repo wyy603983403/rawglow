@@ -66,7 +66,10 @@ def test_one_surface_split_between_two_classes_gets_one_limit(left, right):
     assert audit["status"] == "applied"
     assert np.ptp(master[60, 10:230].astype(int), axis=0).max() == 0
     now, reference = oklab(master[60, 60:61], 65535)[0], oklab(camera[60, 60:61], 255)[0]
-    assert np.hypot(*now[1:]) <= 1.5 * np.hypot(*reference[1:]) + 1e-6
+    # This result is a little lighter than its camera JPEG, so the limit is a little higher.
+    relief = audit["lightness_relief"]["max_factor"]
+    assert 1 < relief < 1.05
+    assert np.hypot(*now[1:]) <= 1.5 * relief * np.hypot(*reference[1:]) + 1e-6
 
 
 def wall_with_person(alpha):
