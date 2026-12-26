@@ -5,7 +5,7 @@ import pytest
 
 from rawglow.body_skin_colour import finish_body_skin
 from rawglow.clothing_colour import oklab
-from rawglow.people_colour import face_region
+from rawglow.people_colour import face_oval
 
 ALIGNMENT = {"status": "applied", "camera_to_master": [[1, 0, 0], [0, 1, 0]]}
 
@@ -24,8 +24,9 @@ def test_shifts_body_skin_while_preserving_faces_and_non_skin_clothing():
     audit = finish_body_skin(pixels, labels, [face], lambda: camera, ALIGNMENT)
 
     assert audit["status"] == "applied" and audit["changed_pixels"] > 0
-    protected = face_region(pixels.shape, face)
-    np.testing.assert_array_equal(pixels[protected], before[protected])
+    region, oval = face_oval(pixels.shape, face)
+    np.testing.assert_array_equal(pixels[region][oval >= 1], before[region][oval >= 1])
+    assert np.any(pixels[12, 27] != before[12, 27])  # a corner of the box is neck, not face
     np.testing.assert_array_equal(pixels[:, 36:], before[:, 36:])
     np.testing.assert_array_equal(pixels[:, :7], before[:, :7])
 
@@ -38,6 +39,19 @@ def test_shifts_body_skin_while_preserving_faces_and_non_skin_clothing():
     old_gap = abs(hue(before[sample], 65535) - target)
     new_gap = abs(hue(pixels[sample], 65535) - target)
     assert 1 - new_gap / old_gap == pytest.approx(.73, abs=.03)
+
+
+def test_neck_changes_gradually_from_the_face_outline_down():
+    camera = np.full((400, 300, 3), (185, 150, 110), np.uint8)
+    pixels = np.full(camera.shape, (212, 145, 99), np.uint16) * 257
+    face = {"x": 80, "y": 60, "w": 140, "h": 180}
+    finish_body_skin(pixels, np.full(camera.shape[:2], 12, np.uint8), [face], lambda: camera, ALIGNMENT)
+
+    _, a, b = np.moveaxis(oklab(pixels[8:-8, 8:-8], 65535), -1, 0)
+    hue = np.degrees(np.arctan2(b, a))
+    total = hue.max() - hue.min()
+    assert total > 5
+    assert max(np.abs(np.diff(hue, axis=0)).max(), np.abs(np.diff(hue, axis=1)).max()) < .15 * total
 
 
 @pytest.mark.parametrize("clothing, status", [({"status": "no_person"}, "no_person"),

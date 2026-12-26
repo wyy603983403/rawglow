@@ -1,6 +1,7 @@
 """Finishing look: protections (neutral, white, skin, clouds, highlights) and determinism."""
 
 import hashlib
+import math
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -383,8 +384,143 @@ def test_local_face_reference_matches_full_vivid_at_edges_and_overlaps():
     faces = [dict(x=0, y=13, w=70, h=100), dict(x=40, y=40, w=70, h=100)]
     args = dict(faces=faces, reference_median=0.4)
     expected, _ = apply_look(rgb, LOOK_PRESETS["rich"], protect_people=True, **args)
-    vivid, _ = apply_look(rgb, LOOK_PRESETS["vivid"], **args)
+    # The reference shares the protected look's exposure (gain 2 here).
+    vivid, _ = apply_look(rgb, LOOK_PRESETS["vivid"], keep_midtones=True, **args)
     finish_face_colour(expected, vivid, faces)
     actual, _ = apply_look(rgb, LOOK_PRESETS["rich"], protect_people=True,
                            face_reference=True, **args)
     np.testing.assert_array_equal(actual, expected)
+
+
+def _camera_core(hue_deg, chroma, calls):
+    def camera_lab(y0, y1, x0, x1):
+        calls.append((y0, y1, x0, x1))
+        angle = math.radians(hue_deg)
+        return np.tile(np.float32([0.6, chroma * math.cos(angle), chroma * math.sin(angle)]),
+                       ((y1 - y0) * (x1 - x0), 1))
+    return camera_lab
+
+
+def _unavailable(reason, calls):
+    def camera_lab(y0, y1, x0, x1):
+        calls.append((y0, y1, x0, x1))
+        raise look.FaceCameraUnavailable(reason)
+    return camera_lab
+
+
+FACE_PARAMS = {**look.LOOK_V1, "contrast": 0.0, "clarity": 0.0, "cloud_clarity": 0.0, "shadow_lift_ev": 0.0}
+FACE_BOX = {"x": 80.0, "y": 60.0, "w": 40.0, "h": 50.0}
+YELLOW_CORE, SKIN_CORE = (11000, 9500, 1500), (11000, 8000, 6500)
+
+
+def _face_image(colour):
+    image = np.full((200, 200, 3), 60000, np.uint16)
+    image[60:200, 70:130] = colour
+    return image
+
+
+@pytest.mark.parametrize("name, core, camera, lifted, checked", [
+    # Yellow statue: the developed core and the camera core are both clearly non-skin.
+    ("statue", YELLOW_CORE, (90.8, 0.0657), False, True),
+    # Real face under green foliage light: the developed core looks non-skin, the camera core is dull.
+    ("green cast", YELLOW_CORE, (108.0, 0.0341), True, True),
+    # Top-down head over a blue dress: non-skin hue in the camera too, but far below the chroma floor.
+    ("blue dress", YELLOW_CORE, (270.6, 0.0215), True, True),
+    # Developed core is skin: the camera is never consulted, even at the edge or beyond it.
+    ("edge camera", SKIN_CORE, (80.1, 0.0491), True, False),
+    ("vivid camera", SKIN_CORE, (95.0, 0.09), True, False),
+])
+def test_camera_jpeg_confirms_non_skin_face_skip(name, core, camera, lifted, checked):
+    image = _face_image(core)
+    calls = []
+    plain, _ = look.apply_look(image, FACE_PARAMS)
+    out, audit = look.apply_look(image, FACE_PARAMS, faces=[FACE_BOX], face_camera=_camera_core(*camera, calls))
+    record = audit["faces"][0]
+    assert bool(calls) == checked, name
+    if checked:
+        assert record["camera_check"] == {"hue_deg": camera[0], "chroma": camera[1], "skip": not lifted}
+        assert record["core_hue_deg"] > look.FACE_SKIN_HUE[1]
+    else:
+        assert "camera_check" not in record
+    if lifted:
+        assert record["ev"] > 0.5 and "skipped" not in record
+        assert out[85, 100, 0] > plain[85, 100, 0] * 1.3
+    else:
+        assert record["skipped"] == "non_skin_hue" and record["ev"] == 0.0
+        assert np.array_equal(out, plain)
+
+
+def test_unavailable_camera_keeps_the_developed_core_decision():
+    calls = []
+    for core, skipped in ((YELLOW_CORE, True), (SKIN_CORE, False)):
+        _, audit = look.apply_look(_face_image(core), FACE_PARAMS, faces=[FACE_BOX],
+                                   face_camera=_unavailable("camera JPEG landmarks do not agree", calls))
+        record = audit["faces"][0]
+        assert (record.get("skipped") == "non_skin_hue") == skipped
+        assert ("camera_check" in record) == skipped
+        if skipped:
+            assert record["camera_check"] == {"fallback": "camera JPEG landmarks do not agree"}
+    assert len(calls) == 1
+
+
+def test_red_lit_face_is_lifted_but_a_green_face_is_not():
+    # Stage light or red food pushes real skin to about -10 deg; a green railing
+    # detected as a face stays outside the skin window.
+    for colour, lifted in (((11000, 5500, 8000), True), ((6000, 11000, 7000), False)):
+        _, audit = look.apply_look(_face_image(colour), FACE_PARAMS, faces=[FACE_BOX])
+        record = audit["faces"][0]
+        if lifted:
+            assert record["ev"] > 0.5 and "skipped" not in record
+        else:
+            assert record["skipped"] == "non_skin_hue" and record["ev"] == 0.0
+
+
+def test_no_candidate_face_never_reads_the_camera():
+    calls = []
+    camera = _camera_core(90.8, 0.0657, calls)
+    image = _face_image(YELLOW_CORE)
+    without, _ = look.apply_look(image, FACE_PARAMS)
+    out, audit = look.apply_look(image, FACE_PARAMS, faces=[], face_camera=camera)
+    assert np.array_equal(out, without) and audit["faces"] == []
+    bright = np.full((200, 200, 3), 60000, np.uint16)
+    _, audit = look.apply_look(bright, FACE_PARAMS, faces=[FACE_BOX], face_camera=camera)
+    assert audit["faces"][0]["ev"] == 0.0 and "camera_check" not in audit["faces"][0]
+    assert calls == []
+
+
+def test_camera_core_sampler_reads_and_aligns_once_and_only_when_asked(monkeypatch):
+    from rawglow import clothing_colour
+
+    camera = np.zeros((100, 150, 3), np.uint8)
+    camera[:, :75] = (40, 160, 60)
+    camera[:, 75:] = (230, 200, 20)
+    master = np.zeros((200, 300, 3), np.uint16)
+    reads, aligned = [], []
+
+    def read():
+        reads.append(1)
+        return camera
+
+    def align(jpeg, frame):
+        aligned.append(frame is master)
+        return np.float64([[2, 0, 0.5], [0, 2, 0.5]]), {"inliers": 50}
+
+    monkeypatch.setattr(clothing_colour, "align_camera", align)
+    sample = clothing_colour.camera_core_sampler(read, master)
+    assert reads == [] and aligned == []
+    right = sample(20, 60, 200, 260)
+    left = sample(20, 60, 20, 80)
+    assert reads == [1] and aligned == [True]
+    np.testing.assert_allclose(right[0, 0], clothing_colour.oklab(np.uint8([[[230, 200, 20]]]), 255)[0, 0], atol=1e-5)
+    np.testing.assert_allclose(left[0, 0], clothing_colour.oklab(np.uint8([[[40, 160, 60]]]), 255)[0, 0], atol=1e-5)
+
+    def fail(jpeg, frame):
+        aligned.append("fail")
+        raise clothing_colour.AlignmentError("too few matching camera JPEG landmarks")
+
+    monkeypatch.setattr(clothing_colour, "align_camera", fail)
+    broken = clothing_colour.camera_core_sampler(read, master)
+    for _ in range(2):
+        with pytest.raises(look.FaceCameraUnavailable, match="too few matching"):
+            broken(0, 10, 0, 10)
+    assert aligned.count("fail") == 1

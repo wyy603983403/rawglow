@@ -5,10 +5,10 @@ import numpy as np
 
 from .clothing_colour import AlignmentError, align_camera, camera_valid, in_gamut_linear, oklab
 from .look import STRIP, _smooth, srgb_encode
-from .people_colour import face_region
+from .people_colour import face_protection
 from .scene_sky import accepted_sky, subject_mask
 
-POLICY = "camera-jpeg-sky-limits-v1"
+POLICY = "camera-jpeg-sky-limits-v2"
 MAX_DARKER_L = 0.05
 MAX_CHROMA_RATIO = 1.30
 FEATHER_REFERENCE_EDGE = 1800
@@ -45,8 +45,6 @@ def finish_sky(master, labels, faces, matte, reference, *, clothing=None):
     size = (width, height)
     protected = cv2.resize(subject_mask(labels, matte).astype(np.uint8), size,
                            interpolation=cv2.INTER_NEAREST_EXACT).astype(bool)
-    for face in faces:
-        protected[face_region(master.shape, face)] = True
     allowed = (cv2.resize(mask.astype(np.float32), size, interpolation=cv2.INTER_LINEAR) > 0.5) & ~protected
     if not allowed.any():
         return {**audit, "status": "protected_sky"}
@@ -61,9 +59,7 @@ def finish_sky(master, labels, faces, matte, reference, *, clothing=None):
     except AlignmentError as exc:
         return {**audit, "status": "no_reference", "reason": str(exc)}
 
-    valid = camera_valid(camera.shape, warp, size)
-    allowed &= valid
-    del valid
+    allowed &= camera_valid(camera.shape, warp, size)
     if not allowed.any():
         return {**audit, **alignment, "status": "no_aligned_sky"}
 
@@ -76,6 +72,10 @@ def finish_sky(master, labels, faces, matte, reference, *, clothing=None):
         weights *= _smooth(0., SUBJECT_FEATHER * scale, distance)
         del distance
     del protected
+    # People are already excluded; only faces nobody segmented need their box.
+    boxes = face_protection(master.shape, mask.shape[::-1], faces, labels, matte)[1]
+    if boxes.any():
+        weights *= 1 - cv2.resize(boxes, size, interpolation=cv2.INTER_LINEAR)
 
     eligible = int(np.count_nonzero(allowed))
     changed_pixels = 0

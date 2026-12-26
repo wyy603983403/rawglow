@@ -20,7 +20,8 @@ def colour_cap(source, camera, cap, weight):
     def encode(values):
         return np.rint(srgb_encode(in_gamut_linear(values)) * 65535).astype(np.uint16)
 
-    bound = c1[selected] + weight[selected] * (target[selected] - c1[selected])
+    # Exactly the target at full weight, so callers can check c2 against c0 * cap.
+    bound = target[selected] + (1 - weight[selected]) * (c1[selected] - target[selected])
     rendered = encode(fixed)
     result = oklab(rendered, 65535)
     above = np.hypot(result[:, 1], result[:, 2]) > bound + 1e-6
