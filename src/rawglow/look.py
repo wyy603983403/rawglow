@@ -15,7 +15,10 @@ Steps (all strengths are explicit parameters, recorded in the job recipe):
    1; a separate shadow lift of up to ``shadow_lift_ev`` raises dark regions
    (backlit subjects) independent of the reference. Both masks use the larger of
    blurred and own luminance, so bright pixels beside dark regions are not
-   lifted. A soft shoulder above ``shoulder`` compresses rather than clips.
+   lifted. With people protection the fade between the two is slowed for large
+   gains (``LIFT_POLICY``), so midtones keep at least half of their contrast.
+   The fill light on dark faces is slowed in the same way (``FILL_POLICY``).
+   A soft shoulder above ``shoulder`` compresses rather than clips.
 2. Contrast: a midtone S-curve on OKLab lightness that fades out in the
    highlights, plus a small-radius-clipped local contrast ("clarity").
 3. Colour: vibrance on OKLab chroma that skips near-neutral pixels (no tint on
@@ -39,6 +42,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+from functools import lru_cache
 
 import numpy as np
 
@@ -268,13 +272,39 @@ def validate_regional_chroma(params):
 # the yellow statues that motivated the rule sit at 92-96 deg.
 FACE_SKIN_HUE = (-30.0, 80.0)
 FACE_SKIN_MIN_CHROMA = 0.02
+# The developed core alone also flags real faces under a coloured cast (green
+# foliage light, a blue dress filling a top-down head). When the aligned camera
+# JPEG is available, a face is skipped only if its camera core is non-skin too,
+# with a clearly coloured chroma: the yellow statues measure 0.066-0.078 there,
+# cast real faces at most 0.037.
+FACE_CAMERA_POLICY = "camera-confirmed-non-skin-face-v2"
+FACE_CAMERA_MIN_CHROMA = 0.05
 
 
-def _face_lift(luminance, faces, params, core_lab=None):
+class FaceCameraUnavailable(Exception):
+    """The camera JPEG could not be read or aligned to confirm a face skip."""
+
+
+def _median_hue_chroma(lab):
+    lab = lab.reshape(-1, 3)
+    a_med, b_med = float(np.median(lab[:, 1])), float(np.median(lab[:, 2]))
+    return math.degrees(math.atan2(b_med, a_med)) % 360, math.hypot(a_med, b_med)
+
+
+def _is_skin_hue(hue_deg):
+    return FACE_SKIN_HUE[0] <= (hue_deg + 180) % 360 - 180 <= FACE_SKIN_HUE[1]
+
+
+def _face_lift(luminance, faces, params, core_lab=None, camera_lab=None):
     """Per-face EV plane: lift each dark face toward ``face_target`` inside a feathered ellipse.
 
     ``core_lab(y0, y1, x0, x1)`` returns OKLab pixels of a face core; when given,
     cores with a definite non-skin hue are recorded and not lifted.
+    ``camera_lab(y0, y1, x0, x1)`` returns OKLab camera JPEG pixels of the same core.
+    When given, it is called only for a core that ``core_lab`` would skip, and the
+    face is skipped only if the camera core is non-skin with at least
+    ``FACE_CAMERA_MIN_CHROMA``. If it raises :class:`FaceCameraUnavailable`, the
+    ``core_lab`` decision stands and the reason is recorded.
     """
     height, width = luminance.shape
     plane, records = None, []
@@ -295,12 +325,21 @@ def _face_lift(luminance, faces, params, core_lab=None):
                   "median_before": round(median, 4), "ev": round(ev, 3)}
         records.append(record)
         if ev >= 0.05 and core_lab is not None:
-            lab = core_lab(iy0, iy1, ix0, ix1).reshape(-1, 3)
-            a_med, b_med = float(np.median(lab[:, 1])), float(np.median(lab[:, 2]))
-            hue = math.degrees(math.atan2(b_med, a_med)) % 360
-            signed = hue - 360 if hue > 180 else hue
-            if (math.hypot(a_med, b_med) >= FACE_SKIN_MIN_CHROMA
-                    and not FACE_SKIN_HUE[0] <= signed <= FACE_SKIN_HUE[1]):
+            hue, chroma = _median_hue_chroma(core_lab(iy0, iy1, ix0, ix1))
+            skip = chroma >= FACE_SKIN_MIN_CHROMA and not _is_skin_hue(hue)
+            if skip and camera_lab is not None:
+                try:
+                    camera_hue, camera_chroma = _median_hue_chroma(camera_lab(iy0, iy1, ix0, ix1))
+                except FaceCameraUnavailable as exc:
+                    record["camera_check"] = {"fallback": str(exc)}
+                else:
+                    skip = (camera_chroma >= FACE_CAMERA_MIN_CHROMA
+                            and not _is_skin_hue(camera_hue))
+                    record["camera_check"] = {"hue_deg": round(camera_hue, 1),
+                                              "chroma": round(camera_chroma, 4), "skip": skip}
+                    if not skip:
+                        record["core_hue_deg"] = round(hue, 1)
+            if skip:
                 record.update(ev=0.0, skipped="non_skin_hue", core_hue_deg=round(hue, 1))
                 continue
         if ev < 0.05:
@@ -321,11 +360,154 @@ def _face_lift(luminance, faces, params, core_lab=None):
     return plane, records
 
 
+# Out-of-gamut colours move to the gamut edge at constant OKLab lightness and hue.
+# The 0.85 steps of LOOK_V1 instead cut 0, 15, 28 ... % of the chroma, which drew
+# contour lines across smooth vivid surfaces. LOOK_V1 (vivid) keeps its own pixels.
+GAMUT_POLICY = "continuous-gamut-edge-v1"
+
+
+def _out_of_gamut(linear):
+    return (linear < -1e-4).any(-1) | (linear > 1 + 1e-4).any(-1)
+
+
+def _fit_gamut(lab, to_linear):
+    """(linear RGB, pixels moved) with only as much chroma removed as the gamut needs."""
+    linear = to_linear(lab)
+    bad = _out_of_gamut(linear)
+    if bad.any():
+        trial = lab[bad]
+        chroma = trial[:, 1:].copy()
+        lower = np.zeros((len(trial), 1), np.float32)
+        upper = np.ones_like(lower)
+        for _ in range(12):
+            middle = (lower + upper) * np.float32(0.5)
+            trial[:, 1:] = chroma * middle
+            outside = _out_of_gamut(to_linear(trial))[:, None]
+            lower, upper = np.where(outside, lower, middle), np.where(outside, middle, upper)
+        trial[:, 1:] = chroma * lower
+        linear[bad] = to_linear(trial)
+    return linear, int(bad.sum())
+
+
+# The exposure gain fades out between the two ``lift_protect`` luminances. The
+# larger the gain, the steeper that fade: at gain 1.9 a whole stop of midtones came
+# out at one brightness, which showed as flat patches on arms and dresses, and at
+# 2.0 their order reversed. The slope of log output against log input is
+# 1 - ln(gain) * rate, where rate is the fade's speed in log luminance, so the
+# speed is capped where it would leave less than LIFT_MIN_SLOPE. The fade then ends
+# later. No pixel gets darker, and gains the cap does not reach keep their pixels
+# (about 1.376 for LOOK_V1). LOOK_V1 without people protection keeps its own pixels.
+LIFT_POLICY = "slope-floor-exposure-lift-v1"
+LIFT_MIN_SLOPE = 0.5
+
+
+def _lift_fade(lo, hi, gain, min_slope):
+    """None when the plain fade keeps ``min_slope``, else (x_a, s_a, cap, x_p, x_b, stretch, end).
+
+    The plain fade is followed up to ``x_a``, where its speed reaches ``cap``. From
+    there the weight grows by ``cap`` per unit of log luminance up to ``x_p``. Then
+    comes the plain fade's own ending, from ``x_b`` on, stretched ``stretch`` times in
+    log luminance, so the slope returns to 1 as gently as it left. ``end`` is where
+    the weight reaches 1.
+    """
+    if gain <= 1:
+        return None
+    rho, cap = lo / (hi - lo), (1 - min_slope) / math.log(gain)
+
+    def rate(t):  # d smoothstep / d log x at x = lo + t * (hi - lo)
+        return 6 * t * (1 - t) * (rho + t)
+
+    peak = ((1 - rho) + math.sqrt((1 - rho) ** 2 + 3 * rho)) / 3
+    if rate(peak) <= cap:
+        return None
+
+    def crossing(below, above):  # rate(below) < cap < rate(above)
+        for _ in range(64):
+            middle = (below + above) / 2
+            below, above = (middle, above) if rate(middle) < cap else (below, middle)
+        return (below + above) / 2
+
+    t_a, t_b = crossing(0.0, peak), crossing(1.0, peak)
+    s_a, s_b = (t * t * (3 - 2 * t) for t in (t_a, t_b))
+    x_a, x_b = lo + t_a * (hi - lo), lo + t_b * (hi - lo)
+    # The stretched ending carries stretch * (1 - s_b) of the weight; the rest is the capped part.
+    stretch = min(max(math.log(x_a / lo) / math.log(hi / x_b), 1.0), (1 - s_a) / (1 - s_b))
+    x_p = x_a * math.exp((1 - s_a - stretch * (1 - s_b)) / cap)
+    return x_a, s_a, cap, x_p, x_b, stretch, x_p * (hi / x_b) ** stretch
+
+
+def _lift_weight(lo, hi, x, gain, min_slope=None):
+    """Share of the exposure gain withheld at lifted luminance ``x``: 0 dark, 1 bright."""
+    fade = None if min_slope is None else _lift_fade(lo, hi, gain, min_slope)
+    if fade is None:
+        return _smooth(lo, hi, x)
+    x_a, s_a, cap, x_p, x_b, stretch, _ = fade
+    weight = _smooth(lo, hi, np.minimum(x, np.float32(x_a)))
+    capped = (x > x_a) & (x <= x_p)
+    weight[capped] = s_a + cap * np.log(x[capped] / np.float32(x_a))
+    ending = x > x_p
+    late = x_b * np.power(x[ending] / np.float32(x_p), np.float32(1 / stretch))
+    weight[ending] = 1 - stretch * (1 - _smooth(lo, hi, late))
+    return weight
+
+
+# The fill light on dark faces fades out between the two ``face_protect`` luminances.
+# That fade is steeper still: from half a stop of fill on it reversed the order of
+# light tones, which took the folds out of pale clothing beside the face. It gets the
+# same floor, pixel by pixel, because the fill differs from pixel to pixel. The slowed
+# fade must also end by white (luminance 1): past it, the shoulder would darken the
+# highlights of the whole photo. For LOOK_V1 half of the contrast is kept up to 0.86
+# stops of fill and 0.42 at one stop. Up to 0.266 stops the pixels do not change.
+FILL_POLICY = "slope-floor-face-fill-v1"
+
+
+@lru_cache(maxsize=4)
+def _fill_fades(lo, hi, min_slope):
+    """(first, last, table): fills between ``first`` and ``last`` stops need slower fades.
+
+    ``table[i, j]`` is the share withheld at the i-th of 65 fills and the j-th of 513 even
+    steps in log luminance from ``lo`` to white. The fills go from ``first`` to ``last``
+    in steps that grow evenly, as the fade changes fastest just past ``first``. The fade of
+    ``last`` ends at white; stronger fills use it too. None when there is no such range.
+    """
+    def boundary(inside, below, above):
+        for _ in range(40):
+            middle = (below + above) / 2
+            fade = _lift_fade(lo, hi, 2 ** middle, min_slope)
+            below, above = (middle, above) if inside(fade) else (below, middle)
+        return below
+
+    if not 0 < lo < hi < 1:
+        return None
+    first = boundary(lambda fade: fade is None, 0.0, 2.0)
+    last = boundary(lambda fade: fade is None or fade[6] <= 1, first, 2.0)
+    tones = np.exp(np.linspace(math.log(lo), 0, 513)).astype(np.float32)
+    return first, last, np.stack([_lift_weight(lo, hi, tones, 2 ** level, min_slope)
+                                  for level in first + (last - first) * np.linspace(0, 1, 65) ** 2])
+
+
+def _fill_weight(lo, hi, x, fill, min_slope):
+    """Share of ``fill`` (stops, per pixel) withheld at lifted luminance ``x``, and the pixels slowed."""
+    weight, fades = _smooth(lo, hi, x), _fill_fades(lo, hi, min_slope)
+    if fades is None:
+        return weight, 0
+    first, last, table = fades
+    slowed = (fill > first) & (x > lo) & (x < 1)
+    row = np.sqrt(np.minimum((fill[slowed] - first) / (last - first), 1)) * 64
+    column = (1 - np.log(x[slowed]) / math.log(lo)) * 512
+    r, c = np.minimum(row.astype(np.intp), 63), np.clip(column.astype(np.intp), 0, 511)
+    row, column = row - r, column - c
+    weight[slowed] = ((1 - row) * ((1 - column) * table[r, c] + column * table[r, c + 1])
+                      + row * ((1 - column) * table[r + 1, c] + column * table[r + 1, c + 1]))
+    return weight, int(slowed.sum())
+
+
 def apply_look(rgb, params: dict, *, reference_median=None, faces=(),
                matte=None, shadow_denoise=None, regional_chroma=None,
                audit_chroma_stage=False,
                protect_people=False, face_reference=False, scene_labels=None,
-               colour_operations=None) -> tuple[np.ndarray, dict]:
+               colour_operations=None, face_camera=None,
+               keep_midtones=None) -> tuple[np.ndarray, dict]:
     """``rgb``: encoded sRGB, uint16 or float in [0,1], HxWx3. Returns (uint16 sRGB, audit).
 
     ``faces``: boxes ``{x, y, w, h}`` in image pixels (see :mod:`faces`); dark faces are
@@ -342,7 +524,14 @@ def apply_look(rgb, params: dict, *, reference_median=None, faces=(),
     opt-ins do not decide which photographs or ISO tiers should use v2.
     With protect_people, exclude people from the sky adjustment and limit
     face vibrance to the vivid reference strength after local chroma smoothing.
+    It also fits colours to the gamut continuously (``GAMUT_POLICY``).
+    ``keep_midtones``: keep midtone contrast under a large exposure gain
+    (``LIFT_POLICY``) and under the face fill light (``FILL_POLICY``); None follows
+    ``protect_people``. A separate full-image vivid reference for a protected look
+    needs True, so that both share one exposure.
     Scene labels constrain sky effects and protect saturated background and clothing.
+    ``face_camera``: optional ``camera_lab`` for :func:`_face_lift`; it confirms a
+    non-skin face skip against the aligned camera JPEG.
     """
     from .shadow_denoise import denoise_shadows, validate_shadow_denoise
 
@@ -351,6 +540,10 @@ def apply_look(rgb, params: dict, *, reference_median=None, faces=(),
     params = validate_look(params)
     if type(protect_people) is not bool:
         raise TypeError("protect_people must be a bool")
+    if keep_midtones is None:
+        keep_midtones = protect_people
+    elif type(keep_midtones) is not bool:
+        raise TypeError("keep_midtones must be a bool or None")
     shadow_denoise = validate_shadow_denoise(shadow_denoise)
     regional_chroma = validate_regional_chroma(regional_chroma)
     if type(audit_chroma_stage) is not bool:
@@ -370,7 +563,8 @@ def apply_look(rgb, params: dict, *, reference_median=None, faces=(),
     if protect_people:
         from .people_colour import colour_exclusion
         faces = list(faces)
-        sky_exclusion, face_exclusion, people_audit = colour_exclusion(rgb.shape, faces, matte)
+        sky_exclusion, face_exclusion, people_audit = colour_exclusion(
+            rgb.shape, faces, matte, scene_labels)
     scene = None
     if scene_labels is not None:
         if not protect_people:
@@ -397,7 +591,8 @@ def apply_look(rgb, params: dict, *, reference_median=None, faces=(),
     # Masks use max(blurred, own) luminance: a bright pixel next to a dark region (sky
     # beside a backlit head) is never lifted, which keeps halos out of the bright side.
     region = np.maximum(gaussian(luminance, params["lift_sigma"] * long_side), luminance)
-    lift = np.power(np.float32(gain), 1 - _smooth(lo, hi, region * gain)).astype(np.float32)
+    lift = np.power(np.float32(gain), 1 - _lift_weight(
+        lo, hi, region * gain, gain, LIFT_MIN_SLOPE if keep_midtones else None)).astype(np.float32)
     s0, s1 = params["shadow_range"]
     region = np.maximum(gaussian(luminance, params["shadow_sigma"] * long_side), luminance)
     lift *= np.exp2(np.float32(params["shadow_lift_ev"]) * (1 - _smooth(s0, s1, region * lift)))
@@ -405,7 +600,7 @@ def apply_look(rgb, params: dict, *, reference_median=None, faces=(),
     def core_lab(y0, y1, x0, x1):
         return _to_lab(srgb_decode(np.clip(rgb[y0:y1, x0:x1].astype(np.float32) * np.float32(scale), 0, 1)))
 
-    face_plane, face_records = _face_lift(luminance * lift, list(faces), params, core_lab)
+    face_plane, face_records = _face_lift(luminance * lift, list(faces), params, core_lab, face_camera)
     if face_plane is not None and matte is not None:
         import cv2
         matte = np.asarray(matte, dtype=np.float32)
@@ -417,9 +612,18 @@ def apply_look(rgb, params: dict, *, reference_median=None, faces=(),
         np.minimum(full, gaussian(full, params["matte_feather"] * long_side), out=full)
         face_plane *= full
         del full
+    fill_slowed = 0
     if face_plane is not None:
         b0, b1 = params["face_protect"]
-        lift *= np.exp2(face_plane * (1 - _smooth(b0, b1, luminance * lift)))
+        if keep_midtones:
+            for r0 in range(0, height, STRIP):
+                rows = slice(r0, r0 + STRIP)
+                weight, slowed = _fill_weight(b0, b1, luminance[rows] * lift[rows], face_plane[rows],
+                                              LIFT_MIN_SLOPE)
+                lift[rows] *= np.exp2(face_plane[rows] * (1 - weight))
+                fill_slowed += slowed
+        else:
+            lift *= np.exp2(face_plane * (1 - _smooth(b0, b1, luminance * lift)))
         del face_plane
     shoulder = np.float32(params["shoulder"])
     # Map [shoulder, peak lifted luminance] onto [shoulder, 1] with 1-(1-x)^p, p chosen so
@@ -534,6 +738,10 @@ def apply_look(rgb, params: dict, *, reference_median=None, faces=(),
         lab = np.stack([light, a * boost, b * boost], axis=-1)
         stats["sky_weight"] += float(sky.sum())
         stats["vibrance_weight"] += float(vib.sum())
+        if protected:
+            linear, moved = _fit_gamut(lab, to_linear)
+            stats["gamut_mapped"] += moved
+            return np.rint(srgb_encode(linear) * 65535).astype(np.uint16)
         for _ in range(8):
             linear = to_linear(lab)
             bad = (linear < -1e-4).any(-1) | (linear > 1 + 1e-4).any(-1)
@@ -588,7 +796,7 @@ def apply_look(rgb, params: dict, *, reference_median=None, faces=(),
         out[region] = finish_region(region, params, stats, protect_people)
     if face_reference and faces:
         started = perf_counter()
-        finish_face_patches(out, references, faces)
+        finish_face_patches(out, references, faces, face_exclusion if scene is not None else None)
         reference_seconds += perf_counter() - started
         people_audit["reference_seconds"] = reference_seconds
     pixels = height * width
@@ -605,6 +813,12 @@ def apply_look(rgb, params: dict, *, reference_median=None, faces=(),
              "quality_approved": False}
     if noise_audit is not None:
         audit["shadow_denoise"] = noise_audit
+    if keep_midtones:
+        fade = _lift_fade(lo, hi, gain, LIFT_MIN_SLOPE)
+        audit["exposure_lift"] = {"policy": LIFT_POLICY, "min_slope": LIFT_MIN_SLOPE,
+                                  "fade_end": round(hi if fade is None else fade[6], 6)}
+        audit["face_fill"] = {"policy": FILL_POLICY, "min_slope": LIFT_MIN_SLOPE,
+                              "slowed_pixels": fill_slowed}
     if people_audit is not None:
         audit["people_colour_protection"] = people_audit
     if regional_audit is not None:

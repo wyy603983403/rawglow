@@ -69,6 +69,8 @@ def test_look_lane_writes_new_master_with_its_own_identity(look_rig):
     assert recipe["mode"] == "native_cpu_look"
     assert [m["name"] for m in recipe["models"]] == ["yunet", "modnet"]
     assert recipe["pipeline"]["look"] == look.LOOK_V1
+    assert "exposure_lift" not in recipe["pipeline"] and "gamut" not in recipe["pipeline"]
+    assert "face_fill" not in recipe["pipeline"]
     assert recipe["pipeline"]["metadata_copy"]["version"] == "13.99-test"
     master = next(look_rig.outputs.glob("*/image.tif"))
     out = tifffile.imread(master)
@@ -163,7 +165,10 @@ def test_scene_model_is_checked_and_used_on_the_native_look(look_rig, monkeypatc
         return segment
 
     monkeypatch.setattr(oneformer, "OneFormer", segmenter)
+    reads = []
+
     def unmatchable_jpeg(binary, path):
+        reads.append(path)
         return np.zeros((2, 2, 3), np.uint8)
 
     monkeypatch.setattr(FakeTool, "binary", "synthetic", raising=False)
@@ -175,6 +180,8 @@ def test_scene_model_is_checked_and_used_on_the_native_look(look_rig, monkeypatc
     assert recipe["models"][-1] == identity
     assert recipe["pipeline"]["scene_colour"]["device"] == "cpu"
     assert recipe["pipeline"]["body_skin_colour"] == "camera-jpeg-body-skin-hue-v1"
+    assert recipe["pipeline"]["face_skip"] == look.FACE_CAMERA_POLICY
+    assert len(reads) <= 1  # one camera JPEG read shared by the face check and the scene steps
     image = json.loads(next(look_rig.outputs.glob("*/image.json")).read_bytes())
     assert image["look_audit"]["scene_inference"] == {"device": "cpu"}
     assert image["look_audit"]["mean_sky_weight"] == 0

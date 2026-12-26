@@ -240,7 +240,7 @@ def run_native_baseline(*, repo_dir, repo_commit, input_dir, output_dir, drive=N
         look_spec["retoucher"] = Retoucher(Path(look["face_model"]).parent, style, target)
         look_spec["pipeline"]["retouch_profile"] = {
             "style": style, "low_frequency_fraction": STRENGTH[style],
-            "policy": "p1e-age-mass-v2", "segface_revision": SEGFACE_REV, "age_revision": AGE_REV,
+            "policy": "p1e-age-mass-v3", "segface_revision": SEGFACE_REV, "age_revision": AGE_REV,
             "device": target,
         }
     cuda = None
@@ -381,7 +381,7 @@ def _prepare_look(look, *, backend="cpu", device=0):
     if look is None:
         return None
     from . import faces, look_lane, matte
-    from .look import LOOK_PRESETS, validate_look
+    from .look import FILL_POLICY, GAMUT_POLICY, LIFT_POLICY, LOOK_PRESETS, validate_look
     from .shadow_denoise import POLICY, validate_shadow_denoise
 
     if not isinstance(look, dict) or not {"params", "face_model", "matte_model"} <= set(look):
@@ -393,7 +393,7 @@ def _prepare_look(look, *, backend="cpu", device=0):
     noise = validate_shadow_denoise(look.get("shadow_denoise"))
     face_model, matte_model = Path(look["face_model"]), Path(look["matte_model"])
     tool = look.get("metadata_tool") or look_lane.ExifTool()
-    scene = None
+    scene, people_policy = None, "rich-person-colour-n2b-v1"
     if "scene_model" in look:
         if not protect_people or not isinstance(look["scene_model"], (str, os.PathLike)):
             raise ValueError("OneFormer scene model requires people protection and a model directory")
@@ -405,6 +405,9 @@ def _prepare_look(look, *, backend="cpu", device=0):
         scene = oneformer.OneFormer(scene_root, scene_device)
         from .background_chroma import POLICY as background_policy
         from .camera_hue import POLICY as hue_policy
+        from .look import FACE_CAMERA_POLICY
+        from .people_colour import OUTLINE_POLICY as people_policy
+        from .people_colour import OVAL_POLICY
         from .sky_limits import POLICY as sky_policy
 
     def records():
@@ -424,16 +427,22 @@ def _prepare_look(look, *, backend="cpu", device=0):
             "scene": scene,
             "tool": tool, "models": records(), "verify": records,
             "pipeline": {"master": "look_v1_uint16_srgb", "look": params,
-                         **({"people_colour": "rich-person-colour-n2b-v1"} if protect_people else {}),
+                         **({"people_colour": people_policy} if protect_people else {}),
+                         **({"gamut": GAMUT_POLICY} if protect_people else {}),
+                         **({"exposure_lift": LIFT_POLICY} if protect_people else {}),
+                         **({"face_fill": FILL_POLICY} if protect_people else {}),
                          **({"sky_limits": sky_policy} if scene is not None else {}),
                          **({"background_chroma": background_policy} if scene is not None else {}),
                          **({"camera_hue": hue_policy} if scene is not None else {}),
+                         **({"camera_edge": clothing_colour.EDGE_POLICY} if scene is not None else {}),
+                         **({"face_skip": FACE_CAMERA_POLICY} if scene is not None else {}),
                          **({"scene_colour": {"policy": "oneformer-n3b-v1", "device": scene_device}}
                             if scene is not None else {}),
                          **({"clothing_colour": clothing_colour.POLICY} if scene is not None else {}),
                          **({"vivid_clothing": clothing_colour.VIVID_POLICY} if scene is not None else {}),
                          **({"sheer_clothing": sheer_policy} if scene is not None else {}),
                          **({"body_skin_colour": body_skin_colour.POLICY} if scene is not None else {}),
+                         **({"face_oval": OVAL_POLICY} if scene is not None else {}),
                          **({"backlit_subject": backlit_subject.POLICY}
                             if scene is not None and params == LOOK_PRESETS["rich"] else {}),
                          "matte_support_policy": "bounded-resized-matte-v1",
@@ -488,6 +497,25 @@ def _process_look(source, destination, context, params, spec):
     scene_options = {}
     scene_audit = None
     if spec.get("scene") is not None:
+        from functools import cache
+
+        from .clothing_colour import AlignmentError, camera_core_sampler, embedded_camera_jpeg
+
+        # One camera JPEG read serves the face-skip check and every scene step.
+        @cache
+        def read_camera():
+            try:
+                return embedded_camera_jpeg(spec["tool"].binary, context.original), None
+            except AlignmentError as exc:
+                return None, str(exc)
+
+        def camera_jpeg():
+            jpeg, error = read_camera()
+            if error is not None:
+                raise AlignmentError(error)
+            return jpeg
+
+        options["face_camera"] = camera_core_sampler(camera_jpeg, pixels16)
         started = perf_counter()
         labels, scene_audit = spec["scene"](pixels16)
         stages["oneformer"] = perf_counter() - started
@@ -502,12 +530,13 @@ def _process_look(source, destination, context, params, spec):
         if found and not shared:
             from .people_colour import finish_face_colour
 
-            reference, _ = apply_look(pixels16, LOOK_PRESETS["vivid"], **options)
+            reference, _ = apply_look(pixels16, LOOK_PRESETS["vivid"], keep_midtones=True, **options)
             finish_face_colour(out, reference, found)
             del reference
     else:
         out, audit = apply_look(pixels16, spec["params"], **options)
     stages["look"] = perf_counter() - started
+    options.pop("face_camera", None)
     if colour_operations is not None:
         audit["cuda_colour"] = colour_operations.audit()
     if scene_audit is not None:
@@ -521,24 +550,9 @@ def _process_look(source, destination, context, params, spec):
             params = {**params, "retouch_profile": "none"}
     del pixels16, person
     if scene_audit is not None:
-        from functools import cache
-
         from .body_skin_colour import finish_body_skin
-        from .clothing_colour import AlignmentError, embedded_camera_jpeg, finish_clothing
+        from .clothing_colour import finish_clothing
         from .sky_limits import finish_sky
-
-        @cache
-        def read_camera():
-            try:
-                return embedded_camera_jpeg(spec["tool"].binary, context.original), None
-            except AlignmentError as exc:
-                return None, str(exc)
-
-        def camera_jpeg():
-            jpeg, error = read_camera()
-            if error is not None:
-                raise AlignmentError(error)
-            return jpeg
 
         started = perf_counter()
         audit["clothing_colour"] = finish_clothing(out, labels, found, camera_jpeg)
@@ -564,7 +578,7 @@ def _process_look(source, destination, context, params, spec):
 
         started = perf_counter()
         audit["camera_hue"] = finish_camera_hue(
-            out, labels, found, camera_jpeg, sky=audit["sky_limits"], clothing=audit["clothing_colour"])
+            out, labels, found, options["matte"], camera_jpeg, sky=audit["sky_limits"], clothing=audit["clothing_colour"])
         audit["camera_hue"]["seconds"] = perf_counter() - started
         read_camera.cache_clear()
     if "backlit_subject" in params:

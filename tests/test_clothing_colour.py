@@ -8,7 +8,7 @@ import pytest
 from PIL import Image
 
 from rawglow import clothing_colour as colour
-from rawglow.people_colour import camera_skin_pixels, face_region
+from rawglow.people_colour import camera_skin_pixels, face_oval, face_region
 
 
 def test_camera_alignment_recovers_moved_landmarks():
@@ -122,7 +122,8 @@ def test_pale_cap_and_vivid_pixels_already_under_the_limit(monkeypatch):
     assert audit["changed_pixels"] > 0
     assert np.array_equal(master[:, 128:], before[:, 128:])
     assert np.array_equal(master[:20], before[:20])
-    assert np.array_equal(master[42:63, 48:70], before[42:63, 48:70])
+    # Blue inside a face box is limited exactly like the blue around it.
+    assert np.all(master[42:63, 48:70] == master[90, 80])
     cam = colour.oklab(camera[90, 80], 255)
     old = colour.oklab(before[90, 80], 65535)
     new = colour.oklab(master[90, 80], 65535)
@@ -132,7 +133,7 @@ def test_pale_cap_and_vivid_pixels_already_under_the_limit(monkeypatch):
     np.testing.assert_allclose(new[0], old[0], atol=2e-5)
 
 
-def test_vivid_cap_reuses_alignment_and_preserves_skin_faces_background_and_hue(monkeypatch):
+def test_vivid_cap_reuses_alignment_and_preserves_skin_background_and_hue(monkeypatch):
     camera = np.full((112, 160, 3), [130, 155, 220], np.uint8)
     camera[:, 105:] = [185, 135, 104]
     master = np.full(camera.shape, [42, 94, 238], np.uint16) * 257
@@ -163,8 +164,7 @@ def test_vivid_cap_reuses_alignment_and_preserves_skin_faces_background_and_hue(
     assert camera_skin_pixels(colour.oklab(camera[80, 120], 255))
     np.testing.assert_array_equal(master[:, 105:], before[:, 105:])
     np.testing.assert_array_equal(master[:18], before[:18])
-    protected = face_region(master.shape, faces[0])
-    np.testing.assert_array_equal(master[protected], before[protected])
+    assert np.all(master[face_region(master.shape, faces[0])] == master[80, 80])
 
     camera_lab = colour.oklab(camera[80, 80], 255)
     old_lab = colour.oklab(before[80, 80], 65535)
@@ -175,6 +175,59 @@ def test_vivid_cap_reuses_alignment_and_preserves_skin_faces_background_and_hue(
     np.testing.assert_allclose(new_lab[0], old_lab[0], atol=2e-5)
     np.testing.assert_allclose(new_lab[1:] / np.linalg.norm(new_lab[1:]),
                                old_lab[1:] / np.linalg.norm(old_lab[1:]), atol=1e-4)
+
+
+def limited(master, camera, faces, monkeypatch):
+    labels = np.full(master.shape[:2], colour.PERSON, np.uint8)
+    monkeypatch.setattr(colour, "align_camera", lambda *_: (np.float64([[1, 0, 0], [0, 1, 0]]), {"matches": 30, "inliers": 30}))
+    out = master.copy()
+    return out, colour.finish_clothing(out, labels, faces, lambda: camera)
+
+
+def test_backlit_face_keeps_warm_colour_but_hair_rim_and_collar_in_its_box_do_not(monkeypatch):
+    camera = np.full((400, 400, 3), [74, 72, 74], np.uint8)  # backlit: the camera JPEG is nearly grey
+    master = np.full(camera.shape, [150, 112, 100], np.uint16) * 257
+    master[:130] = np.uint16([30, 62, 110]) * 257  # hair, partly inside the oval
+    master[210:230, 180:220] = np.uint16([170, 72, 92]) * 257  # lips
+    face = {"x": 130, "y": 100, "w": 140, "h": 180}
+    out, audit = limited(master, camera, [face], monkeypatch)
+
+    assert audit["face_policy"] == "face-oval-camera-colour-v1"
+    np.testing.assert_array_equal(out[150:270, 180:220], master[150:270, 180:220])
+    np.testing.assert_array_equal(out[104:122, 190:210], out[20:38, 190:210])  # hair inside equals hair outside
+    assert np.any(out[110, 200] != master[110, 200])
+    np.testing.assert_array_equal(out[270:300, 112:130], out[330:360, 112:130])  # box corner equals the body below
+
+
+def test_face_box_leaves_no_straight_edge(monkeypatch):
+    camera = np.full((400, 400, 3), [74, 72, 74], np.uint8)
+    master = np.full(camera.shape, [150, 112, 100], np.uint16) * 257
+    face = {"x": 130, "y": 100, "w": 140, "h": 180}
+    out, _ = limited(master, camera, [face], monkeypatch)
+    chroma = np.linalg.norm(colour.oklab(out, 65535)[..., 1:], axis=-1)
+    step = max(np.abs(np.diff(chroma, axis=0)).max(), np.abs(np.diff(chroma, axis=1)).max())
+    drop = chroma[190, 200] - chroma[390, 200]
+    assert drop > .02 and step < .15 * drop
+
+
+def test_photos_without_faces_keep_the_frozen_limit(monkeypatch):
+    rng = np.random.default_rng(7)
+    camera = rng.integers(60, 200, (64, 96, 3), dtype=np.uint8)
+    master = rng.integers(9000, 60000, camera.shape, dtype=np.uint16)
+    out, _ = limited(master, camera, [], monkeypatch)
+    lab, reference = colour.oklab(out, 65535), colour.oklab(camera, 255)
+    chroma, limit = np.linalg.norm(lab[..., 1:], axis=-1), np.linalg.norm(reference[..., 1:], axis=-1)
+    pale = limit < colour.CAMERA_CUTOFF
+    assert pale.any() and np.all(chroma[pale] <= colour.MAX_RATIO * limit[pale] + 2e-4)
+
+
+def test_face_oval_at_and_beyond_the_canvas():
+    region, oval = face_oval((100, 100), {"x": -20, "y": 40, "w": 40, "h": 50})
+    assert oval.shape == (region[0].stop - region[0].start, region[1].stop - region[1].start)
+    assert oval[24, 0] == 1 and oval[0, -1] == 0
+    for x in (-500, 500):
+        region, oval = face_oval((100, 100), {"x": x, "y": 40, "w": 40, "h": 50})
+        assert oval.size == 0 and np.zeros((100, 100))[region].shape == oval.shape
 
 
 def test_reads_embedded_jpeg_and_uses_raw_orientation_if_needed(monkeypatch):
