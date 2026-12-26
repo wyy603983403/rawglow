@@ -4,7 +4,6 @@ import pytest
 from rawglow import camera_hue
 from rawglow.clothing_colour import AlignmentError, in_gamut_linear, oklab
 from rawglow.look import srgb_encode
-from rawglow.people_colour import face_region
 
 WARP = {"status": "applied", "camera_to_master": [[1, 0, 0], [0, 1, 0]], "matches": 42, "inliers": 38}
 BLUE, PINK, SKIN, GREY = (40, 80, 200), (215, 70, 150), (205, 150, 120), (128, 128, 128)
@@ -39,7 +38,7 @@ def test_vivid_hues_follow_the_camera_and_protected_pixels_stay_exact():
     before = master.copy()
     face = {"x": 24, "y": 100, "w": 12, "h": 12}
     audit = camera_hue.finish_camera_hue(
-        master, labels, [face], lambda: camera, sky={"status": "no_sky"}, clothing=WARP)
+        master, labels, [face], None, lambda: camera, sky={"status": "no_sky"}, clothing=WARP)
     assert audit["status"] == "applied" and audit["policy"] == camera_hue.POLICY
     assert audit["changed_pixels"] and audit["max_rotation_deg"] <= 21
     for x in (33, 91):
@@ -49,7 +48,7 @@ def test_vivid_hues_follow_the_camera_and_protected_pixels_stay_exact():
         np.testing.assert_allclose(now[..., 0], old[..., 0], atol=2e-4)
         np.testing.assert_allclose(np.hypot(now[..., 1], now[..., 2]), np.hypot(old[..., 1], old[..., 2]), atol=2e-4)
     np.testing.assert_array_equal(master[:, 120:], before[:, 120:])
-    np.testing.assert_array_equal(master[face_region(master.shape, face)], before[face_region(master.shape, face)])
+    np.testing.assert_array_equal(master[101:111, 25:35], before[101:111, 25:35])
     np.testing.assert_array_equal(master[:10], before[:10])
     assert audit["sectors"]["240"]["mean_camera_minus_master_deg"] == pytest.approx(20, abs=1)
 
@@ -60,7 +59,7 @@ def test_a_difference_too_large_to_be_rendering_is_left_alone():
     master[20:140, 68:114] = turned(PINK, 60)
     before = master.tobytes()
     audit = camera_hue.finish_camera_hue(
-        master, labels, [], lambda: camera, sky={"status": "no_sky"}, clothing=WARP)
+        master, labels, [], None, lambda: camera, sky={"status": "no_sky"}, clothing=WARP)
     assert audit["status"] == "no_vivid_shift" and not audit["changed_pixels"]
     assert master.tobytes() == before
 
@@ -73,6 +72,6 @@ def test_missing_camera_reference_leaves_the_image_exact():
         raise AlignmentError("synthetic camera reference failure")
 
     audit = camera_hue.finish_camera_hue(
-        master, labels, [], no_jpeg, sky={"status": "no_sky"}, clothing={"status": "no_person"})
+        master, labels, [], None, no_jpeg, sky={"status": "no_sky"}, clothing={"status": "no_person"})
     assert audit["status"] == "no_reference" and audit["reason"].startswith("synthetic")
     assert master.tobytes() == before

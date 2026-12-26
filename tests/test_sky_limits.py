@@ -11,7 +11,6 @@ from rawglow import backlit_subject, colab_native, look, matte, oneformer, sky_l
 from rawglow import look_cuda as lc
 from rawglow.clothing_colour import oklab
 from rawglow.colab_jobs import job_identity
-from rawglow.people_colour import face_region
 from tests.test_look_cuda import cuda_colour_double  # noqa: F401
 from tests.test_look_lane import FakeTool, look_rig, raw, rig  # noqa: F401
 
@@ -40,7 +39,7 @@ def test_sky_clamps_lightness_and_chroma_and_leaves_other_pixels_exact(monkeypat
     assert audit["policy"] == sky_limits.POLICY
     np.testing.assert_array_equal(master[labels != 2], before[labels != 2])
     np.testing.assert_array_equal(master[matte_mask > 0], before[matte_mask > 0])
-    face_slice = face_region(master.shape, face)
+    face_slice = np.s_[20:28, 16:23]  # Nobody segmented this face: its box stays whole.
     np.testing.assert_array_equal(master[face_slice], before[face_slice])
     camera_l, camera_a, camera_b = oklab(camera[25, 50], 255)
     old_l, old_a, old_b = oklab(before[25, 50], 65535)
@@ -127,7 +126,10 @@ def test_native_look_runs_the_sky_limits_and_binds_its_recipe(
     job = json.loads(next(look_rig.outputs.glob("*/completion.json")).read_bytes())["job"]
     recipe = job["payload"]["recipe"]
     assert recipe["pipeline"]["sky_limits"] == sky_limits.POLICY
+    assert recipe["pipeline"]["exposure_lift"] == look.LIFT_POLICY
+    assert recipe["pipeline"]["face_fill"] == look.FILL_POLICY
     assert recipe["pipeline"]["vivid_clothing"] == clothing_colour.VIVID_POLICY
+    assert recipe["pipeline"]["face_oval"] == clothing_colour.OVAL_POLICY
     assert recipe["pipeline"]["backlit_subject"] == backlit_subject.POLICY
     old_recipe = copy.deepcopy(recipe)
     del old_recipe["pipeline"]["sky_limits"]
