@@ -8,7 +8,7 @@ from .look import STRIP, _smooth, srgb_encode
 from .people_colour import face_protection
 from .scene_sky import accepted_sky, subject_mask
 
-POLICY = "camera-jpeg-sky-limits-v2"
+POLICY = "camera-jpeg-sky-limits-v3"
 MAX_DARKER_L = 0.05
 MAX_CHROMA_RATIO = 1.30
 FEATHER_REFERENCE_EDGE = 1800
@@ -16,7 +16,7 @@ SKY_FEATHER = 2.6
 SUBJECT_FEATHER = 5.0
 
 
-def _limit_pixels(current, camera, weights):
+def _limit_pixels(current, camera, weights, chroma_weights):
     lab = oklab(current, 65535)
     ref = oklab(camera, 255)
     floor = ref[:, 0] - MAX_DARKER_L
@@ -24,10 +24,10 @@ def _limit_pixels(current, camera, weights):
     chroma = np.hypot(lab[:, 1], lab[:, 2])
     changed = (lab[:, 0] < floor) | (chroma > cap)
     lab = lab[changed]
-    weight = weights[changed]
+    weight, chroma_weight = weights[changed], chroma_weights[changed]
     lab[:, 0] += weight * np.maximum(floor[changed] - lab[:, 0], 0)
     ratio = np.minimum(chroma[changed], cap[changed]) / np.maximum(chroma[changed], 1e-8)
-    lab[:, 1:] *= (1 - weight * (1 - ratio))[:, None]
+    lab[:, 1:] *= (1 - chroma_weight * (1 - ratio))[:, None]
     return changed, np.rint(srgb_encode(in_gamut_linear(lab)) * 65535).astype(np.uint16)
 
 
@@ -67,15 +67,23 @@ def finish_sky(master, labels, faces, matte, reference, *, clothing=None):
     distance = cv2.distanceTransform(allowed.astype(np.uint8), cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
     weights = _smooth(0., SKY_FEATHER * scale, distance)
     del distance
+    chroma_weights = weights
     if protected.any():
+        # Colour is limited right up to people: fading it out there left a rim of
+        # unlimited blue around them. Lightness still fades, because beside a dark
+        # outline a slightly misplaced camera JPEG would brighten the outline itself.
+        distance = cv2.distanceTransform((allowed | protected).astype(np.uint8), cv2.DIST_L2,
+                                         cv2.DIST_MASK_PRECISE)
+        chroma_weights = _smooth(0., SKY_FEATHER * scale, distance)
         distance = cv2.distanceTransform((~protected).astype(np.uint8), cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
-        weights *= _smooth(0., SUBJECT_FEATHER * scale, distance)
+        weights = weights * _smooth(0., SUBJECT_FEATHER * scale, distance)
         del distance
     del protected
     # People are already excluded; only faces nobody segmented need their box.
     boxes = face_protection(master.shape, mask.shape[::-1], faces, labels, matte)[1]
     if boxes.any():
-        weights *= 1 - cv2.resize(boxes, size, interpolation=cv2.INTER_LINEAR)
+        outside = 1 - cv2.resize(boxes, size, interpolation=cv2.INTER_LINEAR)
+        weights, chroma_weights = weights * outside, chroma_weights * outside
 
     eligible = int(np.count_nonzero(allowed))
     changed_pixels = 0
@@ -89,7 +97,9 @@ def finish_sky(master, labels, faces, matte, reference, *, clothing=None):
         aligned = cv2.warpAffine(camera, matrix, (width, bottom - top), borderMode=cv2.BORDER_REPLICATE)
         block = master[top:bottom]
         original = block[rows, cols]
-        changed, updated = _limit_pixels(original, aligned[rows, cols], weights[top:bottom][rows, cols])
+        changed, updated = _limit_pixels(original, aligned[rows, cols],
+                                         weights[top:bottom][rows, cols],
+                                         chroma_weights[top:bottom][rows, cols])
         block[rows[changed], cols[changed]] = updated
         changed_pixels += int(np.count_nonzero(np.any(original[changed] != updated, axis=1)))
     return {**audit, **alignment, "status": "applied", "eligible_pixels": eligible,

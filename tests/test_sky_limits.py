@@ -51,6 +51,29 @@ def test_sky_clamps_lightness_and_chroma_and_leaves_other_pixels_exact(monkeypat
     assert not np.array_equal(master[55, 50], master[25, 50])  # Fades inward from the skyline.
 
 
+def test_sky_colour_is_limited_up_to_people_while_lightness_still_fades(monkeypatch):
+    monkeypatch.setattr(sky_limits, "align_camera", identity_alignment)
+    shape = (80, 100, 3)
+    master = np.full(shape, [70 * 257, 110 * 257, 215 * 257], np.uint16)
+    before = master.copy()
+    camera = np.full(shape, [155, 173, 197], np.uint8)
+    labels = np.full(shape[:2], 2, np.uint8)
+    labels[:, 60:] = 12
+
+    sky_limits.finish_sky(master, labels, [], None, lambda: camera)
+
+    np.testing.assert_array_equal(master[:, 60:], before[:, 60:])
+    lab, old = oklab(master[40], 65535), oklab(before[40, 0], 65535)
+    chroma = np.hypot(lab[:, 1], lab[:, 2])
+    cap = 1.30 * np.hypot(*oklab(camera[0, 0], 255)[1:])
+    np.testing.assert_allclose(chroma[:60], cap, atol=.0003)  # No blue rim beside the person.
+    # One pixel off the outline the lightness is still nearly untouched.
+    full_lift = lab[30, 0] - old[0]
+    assert full_lift > .05
+    assert lab[59, 0] - old[0] < .15 * full_lift
+    assert np.all(np.diff(lab[50:60, 0]) <= 1e-4)
+
+
 @pytest.mark.parametrize(("tiny", "status"), [(False, "no_sky"), (True, "no_accepted_sky")])
 def test_absent_or_tiny_sky_leaves_image_bytes_and_skips_reference(tiny, status):
     master = np.full((80, 100, 3), 24000, np.uint16)
