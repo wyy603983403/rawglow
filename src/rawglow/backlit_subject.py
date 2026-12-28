@@ -6,7 +6,7 @@ import numpy as np
 from .clothing_colour import in_gamut_linear, oklab
 from .look import STRIP, _smooth, srgb_encode
 
-POLICY = "modnet-backlit-subject-v1"
+POLICY = "modnet-backlit-subject-v2"
 FACE_LIMIT = 0.55
 BACKGROUND_GAP = 0.15
 TARGET_FACE = 0.60
@@ -40,6 +40,31 @@ def _readings(light, face, alpha):
             "gap_L": None if person is None or background is None else background - person}
 
 
+def _fill_pinholes(alpha, radius):
+    """Close tiny holes inside the person in place; return how many.
+
+    MODNet sometimes leaves a pinhole, for instance in a reflection it took for the person.
+    The lift fades out toward every matte edge, so one such hole became a round dark spot as
+    wide as the fade. Holes at the frame edge or larger than the fade are real background.
+    """
+    reach = int(np.ceil(radius))
+    count, labels, stats, _ = cv2.connectedComponentsWithStats((alpha <= .35).astype(np.uint8), connectivity=8)
+    height, width = alpha.shape
+    filled = 0
+    for index in range(1, count):
+        x, y, w, h, area = (int(value) for value in stats[index])
+        if area > radius ** 2 or max(w, h) > 2 * radius or min(x, y) == 0 or x + w == width or y + h == height:
+            continue
+        window = np.s_[max(0, y - 2 * reach):y + h + 2 * reach, max(0, x - 2 * reach):x + w + 2 * reach]
+        size = 2 * max(w, h) + 1
+        closed = cv2.morphologyEx(alpha[window], cv2.MORPH_CLOSE,
+                                  cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (size, size)))
+        near = cv2.distanceTransform((labels[window] != index).astype(np.uint8), cv2.DIST_L2, 5) <= reach / 2
+        alpha[window][near] = closed[near]
+        filled += 1
+    return filled
+
+
 def finish_backlit_subject(master, faces, matte_for_image):
     """Modify eligible pixels in place and return the readings used by A1."""
     audit = {"policy": POLICY, "triggered": False, "changed_pixels": 0, "max_delta_L": 0.,
@@ -66,10 +91,12 @@ def finish_backlit_subject(master, faces, matte_for_image):
     if not audit["triggered"]:
         return {**audit, "status": "not_backlit"}
 
-    distance = cv2.distanceTransform((alpha > .35).astype(np.uint8), cv2.DIST_L2, 5)
     radius = max(8., 12 * max(height, width) / 1800)
-    weight = _smooth(.35, .90, alpha) * _smooth(0., radius, distance)
-    del distance
+    matte = alpha.copy()
+    audit["filled_pinholes"] = _fill_pinholes(matte, radius)
+    distance = cv2.distanceTransform((matte > .35).astype(np.uint8), cv2.DIST_L2, 5)
+    weight = _smooth(.35, .90, matte) * _smooth(0., radius, distance)
+    del distance, matte
     weight *= _smooth(.03, .16, light) * (1 - _smooth(.53, HIGHLIGHT_FLOOR, light))
     deficit = TARGET_FACE - audit["before"]["face_L"]
     # Leave room for the OKLab lightness error from 16-bit RGB rounding.
