@@ -64,3 +64,23 @@ def test_lift_is_bounded_and_feathered_and_keeps_highlights_and_exterior_exact()
     np.testing.assert_array_equal(master[alpha <= .35], before[alpha <= .35])
     np.testing.assert_array_equal(master[old >= .76], before[old >= .76])
     assert audit["changed_pixels"] == np.count_nonzero(np.any(master != before, axis=2))
+
+
+def test_a_pinhole_in_the_matte_leaves_no_dark_spot_but_a_real_gap_stays():
+    master, alpha = scene()
+    expected = master.copy()
+    backlit.finish_backlit_subject(expected, [FACE], lambda rgb: (alpha, None))
+
+    holed = alpha.copy()
+    holed[84:87, 70:73] = 0
+    spotted = master.copy()
+    audit = backlit.finish_backlit_subject(spotted, [FACE], lambda rgb: (holed, None))
+    assert audit["filled_pinholes"] == 1
+    np.testing.assert_allclose(spotted.astype(int), expected.astype(int), atol=300)
+
+    gap = alpha.copy()
+    gap[76:96, 66:86] = 0
+    open_gap = master.copy()
+    audit = backlit.finish_backlit_subject(open_gap, [FACE], lambda rgb: (gap, None))
+    assert audit["filled_pinholes"] == 0
+    np.testing.assert_array_equal(open_gap[76:96, 66:86], master[76:96, 66:86])
