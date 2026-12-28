@@ -37,7 +37,9 @@ def test_sky_clamps_lightness_and_chroma_and_leaves_other_pixels_exact(monkeypat
 
     assert audit["status"] == "applied" and audit["changed_pixels"] > 0
     assert audit["policy"] == sky_limits.POLICY
-    np.testing.assert_array_equal(master[labels != 2], before[labels != 2])
+    beyond = labels != 2
+    beyond[57:57 + int(sky_limits.SKYLINE_REACH)] = False  # Sky-blue pixels just past the labels.
+    np.testing.assert_array_equal(master[beyond], before[beyond])
     np.testing.assert_array_equal(master[matte_mask > 0], before[matte_mask > 0])
     face_slice = np.s_[20:28, 16:23]  # Nobody segmented this face: its box stays whole.
     np.testing.assert_array_equal(master[face_slice], before[face_slice])
@@ -72,6 +74,32 @@ def test_sky_colour_is_limited_up_to_people_while_lightness_still_fades(monkeypa
     assert full_lift > .05
     assert lab[59, 0] - old[0] < .15 * full_lift
     assert np.all(np.diff(lab[50:60, 0]) <= 1e-4)
+
+
+def test_sky_colour_is_limited_across_a_coarse_skyline_but_trees_are_not(monkeypatch):
+    monkeypatch.setattr(sky_limits, "align_camera", identity_alignment)
+    shape = (80, 100, 3)
+    blue, green = [70 * 257, 110 * 257, 215 * 257], [60 * 257, 120 * 257, 40 * 257]
+    master = np.full(shape, blue, np.uint16)
+    camera = np.full(shape, [155, 173, 197], np.uint8)
+    labels = np.full(shape[:2], 4, np.uint8)
+    labels[:40] = 2  # The labels stop two rows short of the real skyline on the left ...
+    master[42:, :50] = green
+    camera[42:, :50] = [70, 90, 60]
+    master[38:, 50:] = green  # ... and run two rows into the tree on the right.
+    camera[38:, 50:] = [70, 90, 60]
+    before = master.copy()
+
+    sky_limits.finish_sky(master, labels, [], None, lambda: camera)
+
+    chroma = np.hypot(*oklab(master[:, 20], 65535)[:, 1:].T)
+    old = np.hypot(*oklab(before[:1, 0], 65535)[0, 1:])
+    cap = 1.30 * np.hypot(*oklab(camera[0, 0], 255)[1:])
+    np.testing.assert_allclose(chroma[:40], cap, atol=.0003)
+    assert np.all(chroma[40:42] < cap + .3 * (old - cap))
+    np.testing.assert_array_equal(master[42:], before[42:])
+    # Lightness is never lifted outside the labelled sky.
+    assert np.all(np.abs(oklab(master[40:42, 20], 65535)[:, 0] - oklab(before[40:42, 20], 65535)[:, 0]) < .002)
 
 
 @pytest.mark.parametrize(("tiny", "status"), [(False, "no_sky"), (True, "no_accepted_sky")])
