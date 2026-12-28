@@ -8,21 +8,27 @@ from .look import STRIP, _smooth, srgb_encode
 from .people_colour import face_protection
 from .scene_sky import accepted_sky, subject_mask
 
-POLICY = "camera-jpeg-sky-limits-v3"
+POLICY = "camera-jpeg-sky-limits-v4"
 MAX_DARKER_L = 0.05
 MAX_CHROMA_RATIO = 1.30
 FEATHER_REFERENCE_EDGE = 1800
 SKY_FEATHER = 2.6
 SUBJECT_FEATHER = 5.0
+SKYLINE_REACH = 6.0
+SKY_BLUE = (0.0, 0.02)
+SKY_LIGHTNESS = (0.55, 0.70)
 
 
-def _limit_pixels(current, camera, weights, chroma_weights):
+def _limit_pixels(current, camera, weights, chroma_weights, skyline):
     lab = oklab(current, 65535)
     ref = oklab(camera, 255)
+    # Around the skyline only what still looks like sky is limited: blue here, bright in the camera JPEG.
+    looks_like_sky = _smooth(*SKY_BLUE, -lab[:, 2]) * _smooth(*SKY_LIGHTNESS, ref[:, 0])
+    chroma_weights = np.maximum(chroma_weights, skyline * looks_like_sky)
     floor = ref[:, 0] - MAX_DARKER_L
     cap = np.hypot(ref[:, 1], ref[:, 2]) * MAX_CHROMA_RATIO
     chroma = np.hypot(lab[:, 1], lab[:, 2])
-    changed = (lab[:, 0] < floor) | (chroma > cap)
+    changed = ((lab[:, 0] < floor) & (weights > 0)) | ((chroma > cap) & (chroma_weights > 0))
     lab = lab[changed]
     weight, chroma_weight = weights[changed], chroma_weights[changed]
     lab[:, 0] += weight * np.maximum(floor[changed] - lab[:, 0], 0)
@@ -36,6 +42,7 @@ def finish_sky(master, labels, faces, matte, reference, *, clothing=None):
     mask, detection = accepted_sky(labels)
     audit = {"policy": POLICY, "max_darker_L": MAX_DARKER_L, "max_chroma_ratio": MAX_CHROMA_RATIO,
              "sky_feather_at_1800": SKY_FEATHER, "subject_feather_at_1800": SUBJECT_FEATHER,
+             "skyline_reach_at_1800": SKYLINE_REACH,
              "changed_pixels": 0, **detection}
     if not mask.any():
         status = "no_accepted_sky" if detection["raw_sky_fraction"] else "no_sky"
@@ -59,7 +66,8 @@ def finish_sky(master, labels, faces, matte, reference, *, clothing=None):
     except AlignmentError as exc:
         return {**audit, "status": "no_reference", "reason": str(exc)}
 
-    allowed &= camera_valid(camera.shape, warp, size)
+    valid = camera_valid(camera.shape, warp, size)
+    allowed &= valid
     if not allowed.any():
         return {**audit, **alignment, "status": "no_aligned_sky"}
 
@@ -78,18 +86,22 @@ def finish_sky(master, labels, faces, matte, reference, *, clothing=None):
         distance = cv2.distanceTransform((~protected).astype(np.uint8), cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
         weights = weights * _smooth(0., SUBJECT_FEATHER * scale, distance)
         del distance
-    del protected
+    # The sky labels are coarse: they miss the real skyline by a few pixels either way, and
+    # fading the colour limit out along them left a jagged bright blue line on trees and roofs.
+    distance = cv2.distanceTransform((~allowed).astype(np.uint8), cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
+    skyline = (1 - _smooth(0., SKYLINE_REACH * scale, distance)) * (valid & ~protected)
+    del distance, protected, valid
     # People are already excluded; only faces nobody segmented need their box.
     boxes = face_protection(master.shape, mask.shape[::-1], faces, labels, matte)[1]
     if boxes.any():
         outside = 1 - cv2.resize(boxes, size, interpolation=cv2.INTER_LINEAR)
-        weights, chroma_weights = weights * outside, chroma_weights * outside
+        weights, chroma_weights, skyline = weights * outside, chroma_weights * outside, skyline * outside
 
     eligible = int(np.count_nonzero(allowed))
     changed_pixels = 0
     for top in range(0, height, STRIP):
         bottom = min(top + STRIP, height)
-        rows, cols = np.nonzero(allowed[top:bottom])
+        rows, cols = np.nonzero(skyline[top:bottom])
         if len(rows) == 0:
             continue
         matrix = warp.copy()
@@ -99,7 +111,8 @@ def finish_sky(master, labels, faces, matte, reference, *, clothing=None):
         original = block[rows, cols]
         changed, updated = _limit_pixels(original, aligned[rows, cols],
                                          weights[top:bottom][rows, cols],
-                                         chroma_weights[top:bottom][rows, cols])
+                                         chroma_weights[top:bottom][rows, cols],
+                                         skyline[top:bottom][rows, cols])
         block[rows[changed], cols[changed]] = updated
         changed_pixels += int(np.count_nonzero(np.any(original[changed] != updated, axis=1)))
     return {**audit, **alignment, "status": "applied", "eligible_pixels": eligible,
