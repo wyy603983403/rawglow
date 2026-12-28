@@ -105,6 +105,49 @@ def test_the_landmark_fit_does_not_depend_on_their_order():
     assert min(steady) >= max(single)
 
 
+def _bend(scene, amount):
+    """The scene as a lens leaves it: points move outward with the square of their radius."""
+    height, width = scene.shape[:2]
+    x, y = np.meshgrid(np.arange(width, dtype=np.float32), np.arange(height, dtype=np.float32))
+    cx, cy = (width - 1) / 2, (height - 1) / 2
+    r2 = ((x - cx) ** 2 + (y - cy) ** 2) / (cx ** 2 + cy ** 2)
+    return cv2.remap(scene, cx + (x - cx) * (1 + amount * r2), cy + (y - cy) * (1 + amount * r2), cv2.INTER_LINEAR,
+                     borderMode=cv2.BORDER_REPLICATE)
+
+
+@pytest.mark.parametrize("amount", [-.025, .025])
+@pytest.mark.parametrize("scale", [1, .6])
+def test_a_camera_jpeg_with_other_lens_distortion_is_straightened(amount, scale):
+    scene = _scene()
+    master = scene.astype(np.uint16) * 257
+    camera = cv2.resize(_bend(scene, amount), None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+
+    straight, record = colour.straighten_camera(camera, master)
+
+    assert record["status"] == "straightened" and record["max_shift"] > .004
+    assert straight.shape == camera.shape and straight.dtype == np.uint8
+
+    def corner_error(picture):
+        warp, _ = colour.align_camera(picture, master)
+        rgb, _ = colour.camera_rgb_strip(picture, warp, scene.shape[1], 0, scene.shape[0])
+        blurred = [cv2.GaussianBlur(p, (0, 0), 2).astype(np.float32) for p in (rgb, scene)]
+        difference = np.abs(blurred[0] - blurred[1])
+        return np.mean([difference[a, b].mean() for a in (np.s_[30:150], np.s_[-150:-30])
+                        for b in (np.s_[30:150], np.s_[-150:-30])])
+
+    assert corner_error(straight) < .4 * corner_error(camera)
+
+
+def test_a_camera_jpeg_that_agrees_or_shows_something_else_is_left_alone():
+    scene = _scene()
+    master = scene.astype(np.uint16) * 257
+    same, record = colour.straighten_camera(scene, master)
+    assert same is scene and record["status"] == "already_straight"
+    other = _scene(2)
+    same, record = colour.straighten_camera(other, master)
+    assert same is other and record["status"] in {"no_landmarks", "no_agreement", "too_few_landmarks"}
+
+
 def test_unrelated_landmarks_still_do_not_agree():
     rng = np.random.default_rng(6)
     points = rng.uniform((0, 0), (1000, 667), (2, 60, 2))
