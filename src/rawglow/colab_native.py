@@ -435,6 +435,7 @@ def _prepare_look(look, *, backend="cpu", device=0):
                          **({"background_chroma": background_policy} if scene is not None else {}),
                          **({"camera_hue": hue_policy} if scene is not None else {}),
                          **({"camera_edge": clothing_colour.EDGE_POLICY} if scene is not None else {}),
+                         **({"camera_alignment": clothing_colour.ALIGN_POLICY} if scene is not None else {}),
                          **({"face_skip": FACE_CAMERA_POLICY} if scene is not None else {}),
                          **({"scene_colour": {"policy": "oneformer-n3b-v1", "device": scene_device}}
                             if scene is not None else {}),
