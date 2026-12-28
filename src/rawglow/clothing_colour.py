@@ -246,14 +246,17 @@ def straighten_camera(camera, master):
     if count < max(STRAIGHTEN_LANDMARKS, .97 * agreed, .65 * len(source)):
         return camera, {**record, "status": "no_agreement"}
     p, q, x, y, k1, k2 = fit
-    similarity = np.array([[p, -q, x], [q, p, y]])
-    back = cv2.invertAffineTransform(similarity)
+    back = cv2.invertAffineTransform(np.array([[p, -q, x], [q, p, y]]))
     # Beyond the outermost landmarks the bend is not measured: hold it there.
     reach = float(np.quantile(radius[inliers], .98))
 
     def original(points):
-        """Where on the camera grid the picture of these straightened grid points lies."""
-        there = points @ similarity[:, :2].T + similarity[:, 2]
+        """Where on the camera grid the picture of these straightened grid points lies.
+
+        Straightened points follow the plain fit, which suits the frame as a whole: the scale
+        at its centre would push camera pixels off the edges.
+        """
+        there = points @ plain[:, :2].T + plain[:, 2]
         out = there - centre
         r2 = np.minimum((out ** 2).sum(axis=-1, keepdims=True) / half ** 2, reach ** 2)
         return (there - out * (k1 * r2 + k2 * r2 ** 2)) @ back[:, :2].T + back[:, 2]
@@ -261,7 +264,7 @@ def straighten_camera(camera, master):
     grid = np.stack(np.meshgrid(np.linspace(0, camera_size[0] - 1, 33),
                                 np.linspace(0, camera_size[1] - 1, 33)), axis=-1)
     # How far the plain fit puts things from where the bent one says they are.
-    wrong = original(grid) @ plain[:, :2].T + plain[:, 2] - (grid @ similarity[:, :2].T + similarity[:, 2])
+    wrong = (original(grid) - grid) @ plain[:, :2].T
     shift = float(np.linalg.norm(wrong, axis=-1).max()) / max(size)
     record.update(max_shift=round(shift, 5), radial=[round(float(k1), 6), round(float(k2), 6)],
                   reach=round(reach, 3))
