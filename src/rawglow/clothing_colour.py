@@ -242,7 +242,8 @@ def straighten_camera(camera, master):
             break
     count = int(inliers.sum())
     record.update(matches=len(source), plain_inliers=agreed, inliers=count)
-    if count < max(STRAIGHTEN_LANDMARKS, agreed, .65 * len(source)):
+    # Both counts carry a little chance, so a hair fewer than the plain fit is still agreement.
+    if count < max(STRAIGHTEN_LANDMARKS, .97 * agreed, .65 * len(source)):
         return camera, {**record, "status": "no_agreement"}
     p, q, x, y, k1, k2 = fit
     similarity = np.array([[p, -q, x], [q, p, y]])
