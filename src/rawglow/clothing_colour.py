@@ -113,6 +113,57 @@ EDGE_MARGIN = 0.06
 EDGE_POLICY = "camera-preview-edge-margin-v1"
 
 
+ALIGN_POLICY = "camera-preview-similarity-restarts-v2"
+ALIGN_RESTARTS = 16
+
+
+def _similarity(source, target):
+    """Least-squares rotation, uniform scale and shift from ``source`` to ``target``."""
+    source_mean, target_mean = source.mean(axis=0), target.mean(axis=0)
+    x, y = source - source_mean, target - target_mean
+    spread = max(float((x * x).sum()), 1e-12)
+    p = float((x * y).sum()) / spread
+    q = float((x[:, 0] * y[:, 1] - x[:, 1] * y[:, 0]).sum()) / spread
+    linear = np.array([[p, -q], [q, p]])
+    return np.column_stack((linear, target_mean - linear @ source_mean))
+
+
+def _fit_landmarks(source, target, threshold):
+    """The similarity most landmarks agree with, and how many do.
+
+    One RANSAC run stops at the first fit that looks good enough. With lens correction or
+    motion blur between the pictures, how many landmarks agree with it then depends on the
+    order they came in, and a good photograph sometimes fell under the acceptance limit.
+    Each of several fixed orders is therefore refitted to its own inliers until it settles,
+    and the best one is kept.
+    """
+    source, target = source.astype(np.float64), target.astype(np.float64)
+
+    def agreeing(affine):
+        return np.linalg.norm(source @ affine[:, :2].T + affine[:, 2] - target, axis=1) <= threshold
+
+    best, most = None, 0
+    orders = np.random.default_rng(0)
+    for start in range(ALIGN_RESTARTS):
+        order = orders.permutation(len(source)) if start else np.arange(len(source))
+        affine, _ = cv2.estimateAffinePartial2D(source[order], target[order], maxIters=10000,
+                                                confidence=.9999, ransacReprojThreshold=threshold)
+        if affine is None:
+            continue
+        inliers = agreeing(affine)
+        for _ in range(20):
+            count = int(inliers.sum())
+            if count > most:
+                best, most = affine, count
+            if count < 3:
+                break
+            affine = _similarity(source[inliers], target[inliers])
+            settled, inliers = inliers, agreeing(affine)
+            if np.array_equal(settled, inliers):
+                break
+    return best, most
+
+
 def align_camera(camera, master):
     """Register camera coordinates to the 16-bit master using robust landmarks."""
     h, w = master.shape[:2]
@@ -140,10 +191,9 @@ def align_camera(camera, master):
         b = np.float32([kb[m.trainIdx].pt for m in good])
         # 3 grid px (0.3% of the frame), or 1.5 preview pixels when the preview is small:
         # motion blur and low light leave clean fits with ~2 px median residuals.
-        affine, inliers = cv2.estimateAffinePartial2D(a, b, ransacReprojThreshold=max(3.0, 1.5 * k))
+        affine, count = _fit_landmarks(a, b, max(3.0, 1.5 * k))
     except cv2.error as exc:
         raise AlignmentError("camera JPEG registration could not be computed") from exc
-    count = int(inliers.sum()) if inliers is not None else 0
     if affine is None or count < 20 or count / len(good) < .65:
         raise AlignmentError("camera JPEG landmarks do not agree with the master geometry")
     fit_scale = float(np.hypot(affine[0, 0], affine[1, 0]))

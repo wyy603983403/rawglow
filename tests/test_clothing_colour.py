@@ -86,6 +86,31 @@ def test_black_letterbox_around_a_phone_preview_is_trimmed():
     assert colour.trim_black_border(dark).shape == dark.shape
 
 
+def test_the_landmark_fit_does_not_depend_on_their_order():
+    # Lens correction bends the frame, so no similarity suits every landmark, and a fifth match wrongly.
+    rng = np.random.default_rng(5)
+    source = rng.uniform((0, 0), (1000, 667), (400, 2))
+    centred = source - (500, 333)
+    bend = 1 + .03 * (centred ** 2).sum(axis=1, keepdims=True) / 600 ** 2
+    target = centred * bend + (500, 333) + rng.normal(0, 1, source.shape)
+    target[:80] = rng.uniform((0, 0), (1000, 667), (80, 2))
+    orders = [rng.permutation(len(source)) for _ in range(12)]
+
+    single = [int(cv2.estimateAffinePartial2D(source[o], target[o], ransacReprojThreshold=3.)[1].sum())
+              for o in orders]
+    steady = [colour._fit_landmarks(source[o], target[o], 3.)[1] for o in orders]
+
+    assert max(single) - min(single) > 20
+    assert max(steady) - min(steady) <= 4
+    assert min(steady) >= max(single)
+
+
+def test_unrelated_landmarks_still_do_not_agree():
+    rng = np.random.default_rng(6)
+    points = rng.uniform((0, 0), (1000, 667), (2, 60, 2))
+    assert colour._fit_landmarks(*points, 3.)[1] < .3 * 60
+
+
 def test_camera_alignment_rejects_a_different_scene():
     master = _scene(1).astype(np.uint16) * 257
     with pytest.raises(colour.AlignmentError):
