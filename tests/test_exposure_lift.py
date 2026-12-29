@@ -204,3 +204,18 @@ def test_a_photo_without_faces_records_no_slowed_fill():
     image, _ = grey_ramp()
     _, audit = look.apply_look(image, look.LOOK_PRESETS["rich"], reference_median=0.5, protect_people=True)
     assert audit["face_fill"] == {"policy": look.FILL_POLICY, "min_slope": 0.5, "slowed_pixels": 0}
+
+
+def test_the_lift_reaches_a_backlit_outline_without_a_dark_band():
+    rng = np.random.default_rng(3)
+    luminance = np.full((200, 400), .012, np.float32) * np.exp2(rng.normal(0, .1, (200, 400))).astype(np.float32)
+    luminance[:, 200:] = .8
+    sigma = 12
+    old, new = (look._surround(luminance, sigma, look._gauss, keep) for keep in (False, True))
+    assert old[100, 185:199].min() > .05  # the sky used to leak this far into the subject
+    assert new[:, :198].max() < .035  # still in the full-lift end of shadow_range
+    assert (new >= luminance).all() and new[:, 200:].min() >= .8
+
+    texture = np.full((200, 200), .05, np.float32) * np.exp2(rng.normal(0, .6, (200, 200))).astype(np.float32)
+    np.testing.assert_array_equal(look._surround(texture, sigma, look._gauss, True),
+                                  look._surround(texture, sigma, look._gauss, False))
