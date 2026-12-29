@@ -436,6 +436,7 @@ def _prepare_look(look, *, backend="cpu", device=0):
                          **({"camera_hue": hue_policy} if scene is not None else {}),
                          **({"camera_edge": clothing_colour.EDGE_POLICY} if scene is not None else {}),
                          **({"camera_alignment": clothing_colour.ALIGN_POLICY} if scene is not None else {}),
+                         **({"camera_geometry": clothing_colour.STRAIGHTEN_POLICY} if scene is not None else {}),
                          **({"face_skip": FACE_CAMERA_POLICY} if scene is not None else {}),
                          **({"scene_colour": {"policy": "oneformer-n3b-v1", "device": scene_device}}
                             if scene is not None else {}),
@@ -500,14 +501,25 @@ def _process_look(source, destination, context, params, spec):
     if spec.get("scene") is not None:
         from functools import cache
 
-        from .clothing_colour import AlignmentError, camera_core_sampler, embedded_camera_jpeg
+        from .clothing_colour import (
+            AlignmentError,
+            camera_core_sampler,
+            embedded_camera_jpeg,
+            straighten_camera,
+        )
 
-        # One camera JPEG read serves the face-skip check and every scene step.
+        # One camera JPEG read serves the face-skip check and every scene step. It is
+        # straightened against whichever picture exists by then; both share their geometry.
+        geometry = {"master": pixels16, "record": {"status": "not_read"}}
+
         @cache
         def read_camera():
             try:
-                return embedded_camera_jpeg(spec["tool"].binary, context.original), None
+                jpeg = embedded_camera_jpeg(spec["tool"].binary, context.original)
+                jpeg, geometry["record"] = straighten_camera(jpeg, geometry["master"])
+                return jpeg, None
             except AlignmentError as exc:
+                geometry["record"] = {"status": "no_reference", "reason": str(exc)}
                 return None, str(exc)
 
         def camera_jpeg():
@@ -551,6 +563,7 @@ def _process_look(source, destination, context, params, spec):
             params = {**params, "retouch_profile": "none"}
     del pixels16, person
     if scene_audit is not None:
+        geometry["master"] = out
         from .body_skin_colour import finish_body_skin
         from .clothing_colour import finish_clothing
         from .sky_limits import finish_sky
@@ -581,6 +594,8 @@ def _process_look(source, destination, context, params, spec):
         audit["camera_hue"] = finish_camera_hue(
             out, labels, found, options["matte"], camera_jpeg, sky=audit["sky_limits"], clothing=audit["clothing_colour"])
         audit["camera_hue"]["seconds"] = perf_counter() - started
+        audit["camera_geometry"] = geometry["record"]
+        geometry.clear()
         read_camera.cache_clear()
     if "backlit_subject" in params:
         from .backlit_subject import finish_backlit_subject
