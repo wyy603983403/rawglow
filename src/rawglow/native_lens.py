@@ -22,6 +22,7 @@ from rawglow.export_evidence import inspect_cpu_export_log
 MODULE_VERSION = 10
 PARAMS_SIZE = 356
 _PARAMS = struct.Struct('<3i5fi128s128si7fifi5f')
+_EXPOSURE = struct.Struct('<i4f2i')
 _TAGS = ('DistortionCorrParams', 'ChromaticAberrationCorrParams', 'VignettingCorrParams')
 POLICY = {'policy': 'darktable-5.6.2-lens-v10-embedded-first-v1',
           'module': MODULE_VERSION, 'embedded_metadata_first': True,
@@ -191,8 +192,38 @@ def remove_lens_from_library(library):
         db.commit()
 
 
+def reduce_exposure_in_library(library, ev):
+    """Lower the default exposure of the one image in the private library by ``ev``.
+
+    Layout: release-5.6.2/src/iop/exposure.c, module version 7. Only the exposure
+    value changes; black level and both compensation switches stay as darktable set them.
+    """
+    if not 0 < ev <= 3:
+        raise ValueError('exposure reduction must be in (0, 3] EV')
+    with closing(sqlite3.connect(Path(library).resolve(strict=True))) as db, db:  # closed: Windows locks open files
+        rows = db.execute("select rowid, module, op_params from history "
+                          "where operation='exposure' and enabled=1").fetchall()
+        if len(rows) != 1 or rows[0][1] != 7 or len(rows[0][2]) != _EXPOSURE.size:
+            raise ValueError('one default exposure entry of module version 7 required')
+        values = list(_EXPOSURE.unpack(rows[0][2]))
+        if values[0] != 0:
+            raise ValueError('manual exposure mode required')
+        before, values[2] = values[2], values[2] - ev
+        db.execute('update history set op_params=? where rowid=?', (_EXPOSURE.pack(*values), rows[0][0]))
+        db.commit()
+    return {'default_ev': round(before, 4), 'used_ev': round(values[2], 4)}
+
+
+def verify_exposure_loaded(log):
+    clean = re.sub(r'\x1b\[[0-9;]*m', '', log)
+    if re.search(r'\[history\] successfully loaded module exposure from history\s+'
+                 r'blendop v\. 14:\s*version ok\s*params ok\s+'
+                 r'params v\. 7:\s*version ok\s*params ok', clean) is None:
+        raise ValueError('reduced exposure was not confirmed loaded by darktable')
+
+
 def export_lens_corrected(source, destination, *, options, timeout=None,
-                          exporter=None, runner=None, profiled_denoise=None):
+                          exporter=None, runner=None, profiled_denoise=None, reduce_ev=None):
     """Initialize 32px privately, add lens10, then develop at native resolution.
 
     Copies protect the original RAW and adjacent sidecar. A Sony metadata
@@ -200,6 +231,7 @@ def export_lens_corrected(source, destination, *, options, timeout=None,
     Sony parameters are absent a 32px Lensfun probe must show a pixel change;
     non-Sony embedded formats are left to darktable's metadata-first selector,
     and require the same probe instead of claiming a known effective method.
+    ``reduce_ev`` develops darker than darktable's default (see :mod:`bright_faces`).
     """
     import numpy as np
     import tifffile
@@ -281,7 +313,11 @@ def export_lens_corrected(source, destination, *, options, timeout=None,
                 from . import native_profiled_denoise
 
                 native_profiled_denoise.insert_history(library, profiled_denoise)
+            exposure = None if reduce_ev is None else reduce_exposure_in_library(library, reduce_ev)
             render(destination)
+            if exposure is not None:
+                verify_exposure_loaded(logs['native'])
+                audit['exposure'] = exposure
             if transcode is not None:
                 audit['source_transcode'] = transcode
             if audit.get('lens_applied') is False:

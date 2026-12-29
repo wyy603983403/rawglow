@@ -155,7 +155,7 @@ What it does, per photo:
 1. Develops the RAW with **darktable 5.6.2** (`darktable-cli`): profiled denoise for high ISO, lens correction from EXIF.
 2. Finds faces (YuNet), people (MODNet matte) and scene regions such as sky, walls and clothing (OneFormer ADE20K).
 3. Applies a look (`natural`, `vivid` or `rich`): exposure, contrast, colour, sky.
-4. Uses the camera JPEG embedded in the RAW as a colour reference, so clothing, skin, sky, walls and vivid hues stay close to what the camera rendered; backlit people get a separate fill light.
+4. Uses the camera JPEG embedded in the RAW as a colour reference, so clothing, skin, sky, walls and vivid hues stay close to what the camera rendered; backlit people get a separate fill light, and a photo whose sunlit face would wash out is developed again with less exposure.
 5. Light face retouch, then writes an original-size 16-bit TIFF with EXIF/XMP/ICC preserved, plus a JSON audit of every step.
 
 Originals are read only. Passing all checks does not mean the photo looks good: `quality_approved` is always `false` until a person reviews it.

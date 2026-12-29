@@ -181,7 +181,8 @@ def test_scene_model_is_checked_and_used_on_the_native_look(look_rig, monkeypatc
     assert recipe["pipeline"]["scene_colour"]["device"] == "cpu"
     assert recipe["pipeline"]["body_skin_colour"] == "camera-jpeg-body-skin-hue-v1"
     assert recipe["pipeline"]["face_skip"] == look.FACE_CAMERA_POLICY
-    assert len(reads) <= 1  # one camera JPEG read shared by the face check and the scene steps
+    # One read for the washed-out face check, one shared by the face skip and the scene steps.
+    assert len(reads) <= 2
     image = json.loads(next(look_rig.outputs.glob("*/image.json")).read_bytes())
     assert image["look_audit"]["scene_inference"] == {"device": "cpu"}
     assert image["look_audit"]["mean_sky_weight"] == 0
