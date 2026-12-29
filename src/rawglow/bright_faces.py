@@ -3,8 +3,10 @@
 darktable's default exposure can wash out a face that the camera kept: the RAW still
 holds the skin colour, the developed picture no longer does, and no later step can
 restore it. Where a face is close to white and clearly brighter than in the camera's
-own JPEG, the photo is developed a second time with less exposure. All other photos
-keep their first development. This is a camera match, not a quality approval.
+own JPEG, the photo is developed a second time with less exposure. Shadows that would
+end up darker than in the camera JPEG get the missing part back from the look's
+exposure lift, which leaves bright areas alone. All other photos keep their first
+development. This is a camera match, not a quality approval.
 """
 from __future__ import annotations
 
@@ -22,6 +24,7 @@ SIGMOID_CONTRAST = 1.5  # darktable 5.6.2 default tone curve, log-logistic
 ASPECT_TOLERANCE = 0.03
 MIN_FACE_SHARE = 0.5  # of the largest face's height; people far behind do not decide
 MIN_EXCESS_SHARE = 0.0005
+SHADOWS = (0.001, 0.1)  # linear luminance of the first development
 
 
 def _linear(rgb):
@@ -41,6 +44,24 @@ def exposure_excess(developed, camera):
     """Scene EV that moves display luminance ``developed`` to ``camera`` on the tone curve."""
     odds = [v / (1 - v) for v in (min(max(float(v), 1e-4), .995) for v in (developed, camera))]
     return math.log2(odds[0] / odds[1]) / SIGMOID_CONTRAST
+
+
+def shadow_lift_ev(ours, theirs, reduce_ev):
+    """Display EV that keeps shadows from falling below the camera picture's.
+
+    In the shadows of the tone curve, one scene EV moves the picture by
+    ``SIGMOID_CONTRAST`` EV. What the camera shows darker anyway is not lifted.
+    """
+    dark = (ours > SHADOWS[0]) & (ours < SHADOWS[1])
+    if dark.mean() < .01:
+        return 0.
+    camera_ev = float(np.median(np.log2((theirs[dark] + SHADOWS[0]) / (ours[dark] + SHADOWS[0]))))
+    lost = SIGMOID_CONTRAST * reduce_ev
+    return min(max(camera_ev + lost, 0.), lost)
+
+
+def median_luminance(developed):
+    return float(np.median(_linear(developed[::4, ::4]) @ LUMA))
 
 
 def plan(developed, camera, detect):
@@ -82,4 +103,5 @@ def plan(developed, camera, detect):
     result["faces"] = records
     if ev < MIN_EV:
         return {**result, "status": "faces_kept"}
-    return {**result, "status": "develop_darker", "reduce_ev": ev}
+    return {**result, "status": "develop_darker", "reduce_ev": ev,
+            "shadow_lift_ev": round(shadow_lift_ev(ours, theirs, ev), 3)}

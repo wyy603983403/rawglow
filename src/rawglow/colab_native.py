@@ -350,7 +350,9 @@ def run_native_baseline(*, repo_dir, repo_commit, input_dir, output_dir, drive=N
         lens = lens_audits.pop(str(Path(source).resolve()))
         bright = bright_audits.pop(str(Path(source).resolve()), None)
         if look_spec is not None:
-            profile = _process_look(source, destination, context, params, look_spec)
+            floor = (bright or {}).get("minimum_reference_median")
+            profile = _process_look(source, destination, context, params,
+                                    look_spec if floor is None else {**look_spec, "minimum_reference": floor})
             sidecar = destination.with_suffix(".json")
             record = json.loads(sidecar.read_bytes())
             if "profiled_denoise" in params:
@@ -495,12 +497,19 @@ def _bright_face_plan(source, developed, spec):
 
 def _develop_for_faces(export, source, destination, spec):
     """Develop once; if a face is washed out, replace that by a darker development."""
+    import tifffile
+
+    from . import bright_faces
+
     audit = export(destination)
     bright = _bright_face_plan(source, destination, spec)
     if bright["reduce_ev"]:
         darker = Path(destination).with_name("darker.tif")
         audit = export(darker, reduce_ev=bright["reduce_ev"])
         bright["exposure"] = audit.pop("exposure")
+        # The look lifts its input to at least this median; bright areas are protected there.
+        median = bright_faces.median_luminance(tifffile.imread(darker))
+        bright["minimum_reference_median"] = min(.99, median * 2 ** bright["shadow_lift_ev"])
         os.replace(darker, destination)
     return audit, bright
 
@@ -520,6 +529,8 @@ def _process_look(source, destination, context, params, spec):
     pixels16 = np.rint(rgb * 65535).astype(np.uint16)
     del rgb
     reference = look_lane.camera_reference_median(context.original)
+    if "minimum_reference" in spec:  # developed darker for a bright face: keep its shadows
+        reference = max(reference or 0., spec["minimum_reference"])
     stages["decode"] = perf_counter() - started
     started = perf_counter()
     found = faces.detect_faces(pixels16, spec["face_model"])

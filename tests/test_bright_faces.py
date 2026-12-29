@@ -5,8 +5,9 @@ import struct
 
 import numpy as np
 import pytest
+import tifffile
 
-from rawglow import bright_faces, colab_native
+from rawglow import bright_faces, colab_native, look
 from rawglow.look import srgb_encode
 from rawglow.native_lens import reduce_exposure_in_library, verify_exposure_loaded
 
@@ -95,20 +96,47 @@ def test_darktable_must_confirm_the_exposure_entry():
         verify_exposure_loaded(log.replace("exposure", "lens"))
 
 
+def test_shadows_never_drop_below_the_camera_picture():
+    ours = np.full((40, 40), .02, np.float32)
+    lost = .5 * bright_faces.SIGMOID_CONTRAST
+    lift = [bright_faces.shadow_lift_ev(ours, ours * 2 ** ev, .5) for ev in (-3., -.4, 0., 1.)]
+    assert lift[0] == 0  # the camera is darker still: nothing to give back
+    assert 0 < lift[1] < lost  # only down to the camera's level
+    assert lift[2] == lift[3] == pytest.approx(lost)  # never brighter than the first development
+    assert bright_faces.shadow_lift_ev(np.ones((40, 40)), ours, .5) == 0
+
+
+def test_the_look_gives_back_shadows_but_not_the_bright_face():
+    picture = _picture(.36, np.uint16, surround=.01)
+    median = bright_faces.median_luminance(picture)
+    assert median == pytest.approx(.01, rel=.01)
+    params = look.LOOK_PRESETS["rich"]
+    plain, _ = look.apply_look(picture, params, protect_people=True)
+    lifted, audit = look.apply_look(picture, params, protect_people=True, reference_median=median * 2 ** .75)
+    assert audit["exposure_gain"] == pytest.approx(2 ** .75, rel=.01)
+    ratio = look.srgb_decode(lifted / 65535) @ look.LUMA / np.maximum(look.srgb_decode(plain / 65535) @ look.LUMA, 1e-5)
+    assert np.median(ratio[:40]) > 1.5
+    # The lift fades out smoothly, so a face just below white still moves by a few percent.
+    assert np.median(ratio[120:200, 130:190]) == pytest.approx(1, abs=.1)
+
+
 @pytest.mark.parametrize("reduce_ev", [0.0, 0.9])
 def test_a_second_development_replaces_the_first_only_when_needed(tmp_path, monkeypatch, reduce_ev):
     calls = []
 
     def export(target, **options):
         calls.append(options)
-        target.write_bytes(b"darker" if options else b"default")
+        tifffile.imwrite(target, _picture(.3 if options else .6, np.uint16, surround=.01 if options else .02))
         return {"status": "lens_executed", **({"exposure": {"used_ev": -.2}} if options else {})}
 
-    monkeypatch.setattr(colab_native, "_bright_face_plan", lambda *_: {"reduce_ev": reduce_ev})
+    monkeypatch.setattr(colab_native, "_bright_face_plan",
+                        lambda *_: {"reduce_ev": reduce_ev, "shadow_lift_ev": 1.0})
     destination = tmp_path / "source.tif"
     audit, bright = colab_native._develop_for_faces(export, tmp_path / "a.ARW", destination, {})
     assert audit == {"status": "lens_executed"}
     assert calls == ([{}, {"reduce_ev": .9}] if reduce_ev else [{}])
-    assert destination.read_bytes() == (b"darker" if reduce_ev else b"default")
+    median = bright_faces.median_luminance(tifffile.imread(destination))
+    assert median == pytest.approx(.01 if reduce_ev else .02, rel=.02)
     assert ("exposure" in bright) == bool(reduce_ev)
+    assert bright.get("minimum_reference_median") == (pytest.approx(2 * median) if reduce_ev else None)
     assert [p.name for p in tmp_path.iterdir()] == ["source.tif"]
