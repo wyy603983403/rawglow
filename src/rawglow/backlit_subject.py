@@ -6,7 +6,7 @@ import numpy as np
 from .clothing_colour import in_gamut_linear, oklab
 from .look import STRIP, _smooth, srgb_encode
 
-POLICY = "modnet-backlit-subject-v2"
+POLICY = "modnet-backlit-subject-v3"
 FACE_LIMIT = 0.55
 BACKGROUND_GAP = 0.15
 TARGET_FACE = 0.60
@@ -65,6 +65,25 @@ def _fill_pinholes(alpha, radius):
     return filled
 
 
+def _bright_surround(light, alpha, radius):
+    """0..1: how clearly the background next to each pixel is brighter than any lifted tone.
+
+    The lift fades out toward the matte edge so that an inexact matte cannot brighten a rim
+    of dark background. Against a bright sky the lightness limit already prevents that, and
+    the fade only drew a dark line around the person.
+    """
+    height, width = light.shape
+    size = max(1, round(width / 4)), max(1, round(height / 4))
+    outside = cv2.resize((alpha <= .05).astype(np.float32), size, interpolation=cv2.INTER_AREA)
+    bright = cv2.resize(np.where(alpha <= .05, light, 0).astype(np.float32), size, interpolation=cv2.INTER_AREA)
+    sigma = radius / 4
+    share = cv2.GaussianBlur(outside, (0, 0), sigma)
+    level = cv2.GaussianBlur(bright, (0, 0), sigma) / np.maximum(share, 1e-4)
+    level[share < 1e-3] = 0
+    return cv2.resize(_smooth(.66, HIGHLIGHT_FLOOR, level).astype(np.float32), (width, height),
+                      interpolation=cv2.INTER_LINEAR)
+
+
 def finish_backlit_subject(master, faces, matte_for_image):
     """Modify eligible pixels in place and return the readings used by A1."""
     audit = {"policy": POLICY, "triggered": False, "changed_pixels": 0, "max_delta_L": 0.,
@@ -95,7 +114,8 @@ def finish_backlit_subject(master, faces, matte_for_image):
     matte = alpha.copy()
     audit["filled_pinholes"] = _fill_pinholes(matte, radius)
     distance = cv2.distanceTransform((matte > .35).astype(np.uint8), cv2.DIST_L2, 5)
-    weight = _smooth(.35, .90, matte) * _smooth(0., radius, distance)
+    weight = _smooth(.35, .90, matte) * np.maximum(_smooth(0., radius, distance),
+                                                   _bright_surround(light, matte, radius))
     del distance, matte
     weight *= _smooth(.03, .16, light) * (1 - _smooth(.53, HIGHLIGHT_FLOOR, light))
     deficit = TARGET_FACE - audit["before"]["face_L"]
