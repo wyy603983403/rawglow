@@ -72,3 +72,15 @@ def test_pale_clothing_gets_zero_vibrance_while_background_keeps_its_own():
     disabled, _ = look.apply_look(image, {**rich, "vibrance": 0}, protect_people=True, scene_labels=labels)
     np.testing.assert_array_equal(n3b[:, :44], disabled[:, :44])
     assert np.any(n3b[:, 55:] != disabled[:, 55:])
+
+
+def test_a_missed_patch_of_clothing_is_not_given_background_vibrance():
+    from rawglow.scene_sky import PERSON, scene_masks
+
+    labels = np.zeros((200, 300), np.uint8)
+    labels[30:190, 100:200] = PERSON
+    labels[120:135, 130:146] = 5  # part of the dress taken for something else
+    labels[60:75, 185:200] = 5  # another one at its edge
+    masks = scene_masks(labels, (200, 300, 3), None)
+    assert masks["clothing"][32:188, 102:192].min() == 1  # a notch keeps a shallow dent outside
+    assert masks["clothing"][:, :95].max() == 0 and masks["clothing"][:, 205:].max() == 0
