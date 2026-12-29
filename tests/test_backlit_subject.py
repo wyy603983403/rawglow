@@ -76,15 +76,15 @@ def test_a_pinhole_in_the_matte_leaves_no_dark_spot_but_a_real_gap_stays():
     holed[84:87, 70:73] = 0
     spotted = master.copy()
     audit = backlit.finish_backlit_subject(spotted, [FACE], lambda rgb: (holed, None))
-    assert audit["filled_pinholes"] == 1
+    assert audit["closed_gap_fraction"] > 0
     np.testing.assert_allclose(spotted.astype(int), expected.astype(int), atol=300)
 
     gap = alpha.copy()
     gap[76:96, 66:86] = 0
     open_gap = master.copy()
     audit = backlit.finish_backlit_subject(open_gap, [FACE], lambda rgb: (gap, None))
-    assert audit["filled_pinholes"] == 0
-    np.testing.assert_array_equal(open_gap[76:96, 66:86], master[76:96, 66:86])
+    assert audit["closed_gap_fraction"] < .003  # only its corners are rounded
+    np.testing.assert_array_equal(open_gap[80:92, 70:82], master[80:92, 70:82])
 
 
 def test_no_dark_outline_against_a_bright_sky_but_a_dark_background_keeps_the_fade():
@@ -102,3 +102,14 @@ def test_no_dark_outline_against_a_bright_sky_but_a_dark_background_keeps_the_fa
     change = oklab(master, 65535)[..., 0] - before
     assert audit["status"] == "applied"
     assert change[60, 22] < .2 * change[60, 60] and np.all(change[alpha == 0] == 0)
+
+
+def test_a_long_slit_in_the_matte_leaves_no_dark_streak():
+    master, alpha = scene()
+    expected = master.copy()
+    backlit.finish_backlit_subject(expected, [FACE], lambda rgb: (alpha, None))
+
+    alpha[45:95, 80:84] = 0
+    audit = backlit.finish_backlit_subject(master, [FACE], lambda rgb: (alpha, None))
+    assert audit["closed_gap_fraction"] > 0
+    np.testing.assert_allclose(master.astype(int), expected.astype(int), atol=300)

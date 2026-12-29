@@ -40,29 +40,17 @@ def _readings(light, face, alpha):
             "gap_L": None if person is None or background is None else background - person}
 
 
-def _fill_pinholes(alpha, radius):
-    """Close tiny holes inside the person in place; return how many.
+def _close_narrow_gaps(alpha, radius):
+    """The matte with every gap narrower than about the fade closed, however long it is.
 
-    MODNet sometimes leaves a pinhole, for instance in a reflection it took for the person.
-    The lift fades out toward every matte edge, so one such hole became a round dark spot as
-    wide as the fade. Holes at the frame edge or larger than the fade are real background.
+    MODNet sometimes leaves a pinhole or a slit inside the person, for instance in a
+    reflection or along the seam between two people. The lift fades out toward every matte
+    edge, so such a gap became a dark spot as wide as the fade. Wider gaps are real
+    background, and closing never moves an open outline.
     """
-    reach = int(np.ceil(radius))
-    count, labels, stats, _ = cv2.connectedComponentsWithStats((alpha <= .35).astype(np.uint8), connectivity=8)
-    height, width = alpha.shape
-    filled = 0
-    for index in range(1, count):
-        x, y, w, h, area = (int(value) for value in stats[index])
-        if area > radius ** 2 or max(w, h) > 2 * radius or min(x, y) == 0 or x + w == width or y + h == height:
-            continue
-        window = np.s_[max(0, y - 2 * reach):y + h + 2 * reach, max(0, x - 2 * reach):x + w + 2 * reach]
-        size = 2 * max(w, h) + 1
-        closed = cv2.morphologyEx(alpha[window], cv2.MORPH_CLOSE,
-                                  cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (size, size)))
-        near = cv2.distanceTransform((labels[window] != index).astype(np.uint8), cv2.DIST_L2, 5) <= reach / 2
-        alpha[window][near] = closed[near]
-        filled += 1
-    return filled
+    reach = int(np.ceil(.6 * radius))
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * reach + 1, 2 * reach + 1))
+    return cv2.morphologyEx(alpha, cv2.MORPH_CLOSE, kernel)
 
 
 def _bright_surround(light, alpha, radius):
@@ -101,6 +89,10 @@ def finish_backlit_subject(master, faces, matte_for_image):
     alpha, evidence = matte_for_image(small)
     if evidence is not None:
         audit["modnet"] = evidence
+    radius = max(8., 12 * max(height, width) / 1800)
+    alpha = cv2.resize(alpha, small.shape[1::-1], interpolation=cv2.INTER_LINEAR)
+    closed = _close_narrow_gaps(alpha, radius * factor)
+    audit["closed_gap_fraction"] = round(float(((alpha <= .35) & (closed > .35)).mean()), 6)
     alpha = cv2.resize(alpha, (width, height), interpolation=cv2.INTER_LINEAR)
     light = np.empty((height, width), np.float32)
     for top in range(0, height, STRIP):
@@ -110,9 +102,7 @@ def finish_backlit_subject(master, faces, matte_for_image):
     if not audit["triggered"]:
         return {**audit, "status": "not_backlit"}
 
-    radius = max(8., 12 * max(height, width) / 1800)
-    matte = alpha.copy()
-    audit["filled_pinholes"] = _fill_pinholes(matte, radius)
+    matte = cv2.resize(closed, (width, height), interpolation=cv2.INTER_LINEAR)
     distance = cv2.distanceTransform((matte > .35).astype(np.uint8), cv2.DIST_L2, 5)
     weight = _smooth(.35, .90, matte) * np.maximum(_smooth(0., radius, distance),
                                                    _bright_surround(light, matte, radius))
