@@ -502,6 +502,31 @@ def _fill_weight(lo, hi, x, fill, min_slope):
     return weight, int(slowed.sum())
 
 
+# The exposure and shadow lifts are withheld near bright areas, judged by a blurred
+# luminance. Beside a bright sky that blur reached far into a backlit person and left a dark
+# band along the outline. Across very strong edges the mask now follows the pixel's own
+# side: from one stop of local spread it starts to, at two stops it does fully. Everywhere
+# else the blur is used unchanged.
+EDGE_POLICY = "edge-aware-lift-mask-v1"
+EDGE_VARIANCE = (1.0, 4.0)  # squared stops
+EDGE_FLOOR = 0.004  # noise below this luminance is no edge
+
+
+def _surround(luminance, sigma_px, gaussian, keep_edges):
+    """Luminance around each pixel, never below the pixel's own."""
+    blurred = gaussian(luminance, sigma_px)
+    if keep_edges:
+        stops = np.log2(np.maximum(luminance, np.float32(EDGE_FLOOR)))
+        mean = gaussian(stops, sigma_px)
+        edge = _smooth(*EDGE_VARIANCE, gaussian(stops * stops, sigma_px) - mean * mean)
+        del stops, mean
+        if edge.any():
+            edge = np.clip(gaussian(edge.astype(np.float32), sigma_px), 0, 1)
+            blurred = np.where(edge > 0, np.power(np.maximum(blurred, 1e-6), 1 - edge)
+                               * np.power(np.maximum(luminance, 1e-6), edge), blurred).astype(np.float32)
+    return np.maximum(blurred, luminance)
+
+
 def apply_look(rgb, params: dict, *, reference_median=None, faces=(),
                matte=None, shadow_denoise=None, regional_chroma=None,
                audit_chroma_stage=False,
@@ -526,7 +551,8 @@ def apply_look(rgb, params: dict, *, reference_median=None, faces=(),
     face vibrance to the vivid reference strength after local chroma smoothing.
     It also fits colours to the gamut continuously (``GAMUT_POLICY``).
     ``keep_midtones``: keep midtone contrast under a large exposure gain
-    (``LIFT_POLICY``) and under the face fill light (``FILL_POLICY``); None follows
+    (``LIFT_POLICY``) and under the face fill light (``FILL_POLICY``), and keep the lift
+    even up to strong edges (``EDGE_POLICY``); None follows
     ``protect_people``. A separate full-image vivid reference for a protected look
     needs True, so that both share one exposure.
     Scene labels constrain sky effects and protect saturated background and clothing.
@@ -590,11 +616,11 @@ def apply_look(rgb, params: dict, *, reference_median=None, faces=(),
     lo, hi = params["lift_protect"]
     # Masks use max(blurred, own) luminance: a bright pixel next to a dark region (sky
     # beside a backlit head) is never lifted, which keeps halos out of the bright side.
-    region = np.maximum(gaussian(luminance, params["lift_sigma"] * long_side), luminance)
+    region = _surround(luminance, params["lift_sigma"] * long_side, gaussian, keep_midtones)
     lift = np.power(np.float32(gain), 1 - _lift_weight(
         lo, hi, region * gain, gain, LIFT_MIN_SLOPE if keep_midtones else None)).astype(np.float32)
     s0, s1 = params["shadow_range"]
-    region = np.maximum(gaussian(luminance, params["shadow_sigma"] * long_side), luminance)
+    region = _surround(luminance, params["shadow_sigma"] * long_side, gaussian, keep_midtones)
     lift *= np.exp2(np.float32(params["shadow_lift_ev"]) * (1 - _smooth(s0, s1, region * lift)))
     del region
     def core_lab(y0, y1, x0, x1):
@@ -819,6 +845,7 @@ def apply_look(rgb, params: dict, *, reference_median=None, faces=(),
                                   "fade_end": round(hi if fade is None else fade[6], 6)}
         audit["face_fill"] = {"policy": FILL_POLICY, "min_slope": LIFT_MIN_SLOPE,
                               "slowed_pixels": fill_slowed}
+        audit["lift_edges"] = {"policy": EDGE_POLICY}
     if people_audit is not None:
         audit["people_colour_protection"] = people_audit
     if regional_audit is not None:

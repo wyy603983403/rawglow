@@ -179,6 +179,7 @@ def test_native_look_runs_the_sky_limits_and_binds_its_recipe(
     assert recipe["pipeline"]["sky_limits"] == sky_limits.POLICY
     assert recipe["pipeline"]["exposure_lift"] == look.LIFT_POLICY
     assert recipe["pipeline"]["face_fill"] == look.FILL_POLICY
+    assert recipe["pipeline"]["lift_edges"] == look.EDGE_POLICY
     assert recipe["pipeline"]["vivid_clothing"] == clothing_colour.VIVID_POLICY
     assert recipe["pipeline"]["face_oval"] == clothing_colour.OVAL_POLICY
     assert recipe["pipeline"]["backlit_subject"] == backlit_subject.POLICY

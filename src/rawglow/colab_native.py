@@ -381,7 +381,14 @@ def _prepare_look(look, *, backend="cpu", device=0):
     if look is None:
         return None
     from . import faces, look_lane, matte
-    from .look import FILL_POLICY, GAMUT_POLICY, LIFT_POLICY, LOOK_PRESETS, validate_look
+    from .look import (
+        EDGE_POLICY,
+        FILL_POLICY,
+        GAMUT_POLICY,
+        LIFT_POLICY,
+        LOOK_PRESETS,
+        validate_look,
+    )
     from .shadow_denoise import POLICY, validate_shadow_denoise
 
     if not isinstance(look, dict) or not {"params", "face_model", "matte_model"} <= set(look):
@@ -431,6 +438,7 @@ def _prepare_look(look, *, backend="cpu", device=0):
                          **({"gamut": GAMUT_POLICY} if protect_people else {}),
                          **({"exposure_lift": LIFT_POLICY} if protect_people else {}),
                          **({"face_fill": FILL_POLICY} if protect_people else {}),
+                         **({"lift_edges": EDGE_POLICY} if protect_people else {}),
                          **({"sky_limits": sky_policy} if scene is not None else {}),
                          **({"background_chroma": background_policy} if scene is not None else {}),
                          **({"camera_hue": hue_policy} if scene is not None else {}),
