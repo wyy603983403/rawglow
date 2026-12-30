@@ -746,7 +746,7 @@ def apply_look(rgb, params: dict, *, reference_median=None, faces=(),
                 sky *= scene["sky"][region] * SKY_STRENGTH
                 background = (1 - scene["sky_colour"][region]) * (1 - face_exclusion[region])
                 vib *= 1 - VIBRANCE_REDUCTION * _smooth(0.065, 0.16, chroma) * background
-                clothing = scene["subject"][region] * background
+                clothing = scene["clothing"][region] * background
                 vib *= 1 - clothing * (1 - _smooth(0.05, 0.07, chroma))
         boost = 1 + vib + params["sky"] * params["sky_boost"] * sky
         if scene is not None and protected:
