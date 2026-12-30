@@ -8,6 +8,7 @@ TREE = 4
 PERSON = 12
 SKY_STRENGTH = 0.25
 VIBRANCE_REDUCTION = 0.60
+CLOTHING_GAP = 0.03  # of the long side
 
 
 def accepted_sky(labels):
@@ -38,6 +39,18 @@ def subject_mask(labels, matte):
         mh, mw = labels.shape
         subject |= cv2.resize(np.asarray(matte, np.float32), (mw, mh), interpolation=cv2.INTER_AREA) >= 0.42
     return subject
+
+
+def clothing_mask(subject):
+    """The subject with the gaps between and inside people closed.
+
+    Labels and matte sometimes both miss a patch of a dress. It then got the vibrance meant
+    for the background, and a pale blue shade turned into a vivid blue spot. Muted colours
+    in a real gap between people only miss that extra vibrance.
+    """
+    reach = max(1, round(CLOTHING_GAP * max(subject.shape)))
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * reach + 1, 2 * reach + 1))
+    return cv2.morphologyEx(subject.astype(np.uint8), cv2.MORPH_CLOSE, kernel)
 
 
 def scene_masks(labels, shape, matte):
@@ -81,4 +94,4 @@ def scene_masks(labels, shape, matte):
     }
     return {"sky": up(ramp), "sky_colour": up(sky), "detail": up(detail_keep),
             "facade": up((labels == 0) | (labels == 1)), "grass": up(labels == 9),
-            "subject": up(subject), "audit": audit}
+            "clothing": up(clothing_mask(subject)), "audit": audit}

@@ -13,7 +13,7 @@ import numpy as np
 
 POLICY = "rich-person-colour-n2b-v1"
 # With scene labels, the look protects faces up to their outline, not the whole box.
-OUTLINE_POLICY = "rich-person-colour-outline-v2"
+OUTLINE_POLICY = "rich-person-colour-outline-v3"
 PERSON = 12  # ADE20K
 MIN_PERSON_COVERAGE = 0.25
 SOLID_ALPHA = (0.35, 0.85)
