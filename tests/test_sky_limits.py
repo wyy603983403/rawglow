@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from rawglow import backlit_subject, colab_native, look, matte, oneformer, sky_limits
+from rawglow import backlit_subject, bright_faces, colab_native, look, matte, oneformer, sky_limits
 from rawglow import look_cuda as lc
 from rawglow.clothing_colour import oklab
 from rawglow.colab_jobs import job_identity
@@ -173,7 +173,8 @@ def test_native_look_runs_the_sky_limits_and_binds_its_recipe(
     result = look_rig.run(look=config, backend=backend, **opts)
 
     assert len(result["completed"]) == 1 and not result["failed"]
-    assert reads == [("synthetic", "test.ARW")]
+    # Once to check for washed-out faces after developing, once for every look step.
+    assert reads == [("synthetic", "test.ARW")] * 2
     job = json.loads(next(look_rig.outputs.glob("*/completion.json")).read_bytes())["job"]
     recipe = job["payload"]["recipe"]
     assert recipe["pipeline"]["sky_limits"] == sky_limits.POLICY
@@ -183,10 +184,12 @@ def test_native_look_runs_the_sky_limits_and_binds_its_recipe(
     assert recipe["pipeline"]["vivid_clothing"] == clothing_colour.VIVID_POLICY
     assert recipe["pipeline"]["face_oval"] == clothing_colour.OVAL_POLICY
     assert recipe["pipeline"]["backlit_subject"] == backlit_subject.POLICY
+    assert recipe["pipeline"]["bright_faces"] == bright_faces.POLICY
     old_recipe = copy.deepcopy(recipe)
     del old_recipe["pipeline"]["sky_limits"]
     assert job_identity(job["payload"]["source"], old_recipe)["id"] != job["id"]
     sidecar = json.loads(next(look_rig.outputs.glob("*/image.json")).read_bytes())
+    assert sidecar["bright_faces"]["reduce_ev"] == 0
     audit = sidecar["look_audit"]
     backlit = audit["backlit_subject"]
     assert len(matting_inputs) == 2 and backlit["policy"] == backlit_subject.POLICY

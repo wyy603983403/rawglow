@@ -326,26 +326,40 @@ def run_native_baseline(*, repo_dir, repo_commit, input_dir, output_dir, drive=N
         denoise_plans[source] = blob
         return {**base, "pipeline": {**base["pipeline"], "profiled_denoise": plan}}
 
-    lens_audits = {}
+    lens_audits, bright_audits = {}, {}
 
     def develop(source, destination, original_sha):
         # Keep the plan: a retried development must apply the same denoise.
         denoise = denoise_plans.get(source)
-        lens_audits[str(Path(destination).resolve())] = export_lens_corrected(
-            source, destination, options=options, timeout=None, exporter=export_image,
-            **({"profiled_denoise": denoise} if denoise is not None else {}))
+        extra = {"profiled_denoise": denoise} if denoise is not None else {}
+
+        def export(target, **reduced):
+            return export_lens_corrected(source, target, options=options, timeout=None,
+                                         exporter=export_image, **extra, **reduced)
+
+        if look_spec is not None and "bright_faces" in look_spec["pipeline"]:
+            audit, bright_audits[str(Path(destination).resolve())] = _develop_for_faces(
+                export, source, destination, look_spec)
+        else:
+            audit = export(destination)
+        lens_audits[str(Path(destination).resolve())] = audit
         return bind_developed_source(source, destination, metadata_reader=read_exif,
                                      expected_original_sha256=original_sha)
 
     def process(source, destination, context, params):
         lens = lens_audits.pop(str(Path(source).resolve()))
+        bright = bright_audits.pop(str(Path(source).resolve()), None)
         if look_spec is not None:
-            profile = _process_look(source, destination, context, params, look_spec)
+            floor = (bright or {}).get("minimum_reference_median")
+            profile = _process_look(source, destination, context, params,
+                                    look_spec if floor is None else {**look_spec, "minimum_reference": floor})
             sidecar = destination.with_suffix(".json")
             record = json.loads(sidecar.read_bytes())
             if "profiled_denoise" in params:
                 record["profiled_denoise"] = {**params["profiled_denoise"], **lens.pop("profiled_denoise")}
             record["lens_correction"] = lens
+            if bright is not None:
+                record["bright_faces"] = bright
             sidecar.write_bytes(canonical_bytes(record))
             return profile
         import numpy as np
@@ -404,7 +418,7 @@ def _prepare_look(look, *, backend="cpu", device=0):
     if "scene_model" in look:
         if not protect_people or not isinstance(look["scene_model"], (str, os.PathLike)):
             raise ValueError("OneFormer scene model requires people protection and a model directory")
-        from . import backlit_subject, body_skin_colour, clothing_colour, oneformer
+        from . import backlit_subject, body_skin_colour, bright_faces, clothing_colour, oneformer
         from .sheer_clothing import POLICY as sheer_policy
 
         scene_root = Path(look["scene_model"])
@@ -455,12 +469,49 @@ def _prepare_look(look, *, backend="cpu", device=0):
                          **({"face_oval": OVAL_POLICY} if scene is not None else {}),
                          **({"backlit_subject": backlit_subject.POLICY}
                             if scene is not None and params == LOOK_PRESETS["rich"] else {}),
+                         **({"bright_faces": bright_faces.POLICY}
+                            if scene is not None and params == LOOK_PRESETS["rich"] else {}),
                          "matte_support_policy": "bounded-resized-matte-v1",
                          **({"shadow_denoise": {"policy": POLICY, "params": noise}}
                             if noise is not None else {}),
                          "look_reference": "camera_embedded_jpeg_median",
                          "metadata_copy": {"tool": "exiftool", "version": tool.version()},
                          "do_tone": True, "adaptive_exposure": True}}
+
+
+def _bright_face_plan(source, developed, spec):
+    """Compare the faces of the developed TIFF with the camera JPEG in ``source``."""
+    import tifffile
+
+    from . import bright_faces, faces
+    from .clothing_colour import AlignmentError, embedded_camera_jpeg
+
+    try:
+        camera = embedded_camera_jpeg(spec["tool"].binary, source)
+    except AlignmentError as exc:
+        return {"policy": bright_faces.POLICY, "status": "no_reference", "reason": str(exc),
+                "reduce_ev": 0.0, "quality_approved": False}
+    return bright_faces.plan(tifffile.imread(developed), camera,
+                             lambda picture: faces.detect_faces(picture, spec["face_model"]))
+
+
+def _develop_for_faces(export, source, destination, spec):
+    """Develop once; if a face is washed out, replace that by a darker development."""
+    import tifffile
+
+    from . import bright_faces
+
+    audit = export(destination)
+    bright = _bright_face_plan(source, destination, spec)
+    if bright["reduce_ev"]:
+        darker = Path(destination).with_name("darker.tif")
+        audit = export(darker, reduce_ev=bright["reduce_ev"])
+        bright["exposure"] = audit.pop("exposure")
+        # The look lifts its input to at least this median; bright areas are protected there.
+        median = bright_faces.median_luminance(tifffile.imread(darker))
+        bright["minimum_reference_median"] = min(.99, median * 2 ** bright["shadow_lift_ev"])
+        os.replace(darker, destination)
+    return audit, bright
 
 
 def _process_look(source, destination, context, params, spec):
@@ -478,6 +529,8 @@ def _process_look(source, destination, context, params, spec):
     pixels16 = np.rint(rgb * 65535).astype(np.uint16)
     del rgb
     reference = look_lane.camera_reference_median(context.original)
+    if "minimum_reference" in spec:  # developed darker for a bright face: keep its shadows
+        reference = max(reference or 0., spec["minimum_reference"])
     stages["decode"] = perf_counter() - started
     started = perf_counter()
     found = faces.detect_faces(pixels16, spec["face_model"])
