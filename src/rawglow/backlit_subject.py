@@ -5,13 +5,17 @@ import numpy as np
 
 from .clothing_colour import in_gamut_linear, oklab
 from .look import STRIP, _smooth, srgb_encode
+from .scene_sky import PERSON
 
-POLICY = "modnet-backlit-subject-v3"
+POLICY = "modnet-backlit-subject-v4"
 FACE_LIMIT = 0.55
 BACKGROUND_GAP = 0.15
 TARGET_FACE = 0.60
 MAX_LIFT = 0.10
 HIGHLIGHT_FLOOR = 0.76
+APPAREL = 92  # ADE20K
+OBJECT_SHARE = 0.5
+OBJECT_FADE = 0.012
 
 
 def is_dark_subject(readings):
@@ -72,8 +76,44 @@ def _bright_surround(light, alpha, radius):
                       interpolation=cv2.INTER_LINEAR)
 
 
-def finish_backlit_subject(master, faces, matte_for_image):
-    """Modify eligible pixels in place and return the readings used by A1."""
+def _without_objects(alpha, faces, labels, shape):
+    """1 where the matte may be lifted, 0 on large things in it that are not a person.
+
+    MODNet cuts out whatever stands in front: a trader's fruit was lifted together with the
+    trader. A part of the matte that OneFormer does not call a person is left out only if it
+    is larger than ``OBJECT_SHARE`` of all people, so a hat, a held object or a label error
+    keeps its lift. The lift fades out over a short distance from the person. If no face
+    lies on a labelled person, the labels missed the people and nothing is left out.
+    Returns the plane at label resolution (or None) and the audit.
+    """
+    labels = np.asarray(labels)
+    height, width = labels.shape
+    person = np.isin(labels, (PERSON, APPAREL))
+    core = _face_core(shape, faces)
+    core = cv2.resize(core.astype(np.uint8), (width, height), interpolation=cv2.INTER_NEAREST) > 0
+    if not np.any(core & (labels == PERSON)):
+        return None, {"status": "person_not_labelled"}
+    matte = cv2.resize(alpha, (width, height), interpolation=cv2.INTER_AREA) > .35
+    _, regions, stats, _ = cv2.connectedComponentsWithStats((matte & ~person).astype(np.uint8), connectivity=8)
+    large = stats[:, cv2.CC_STAT_AREA] > OBJECT_SHARE * np.count_nonzero(person)
+    large[0] = False
+    audit = {"objects": int(np.count_nonzero(large)),
+             "matte_fraction": round(float(stats[large, cv2.CC_STAT_AREA].sum() / max(1, matte.sum())), 6)}
+    if not large.any():
+        return None, {**audit, "status": "none"}
+    distance = cv2.distanceTransform((~person).astype(np.uint8), cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
+    # The object's own outline is soft in the matte: cover the pixels just outside it too.
+    objects = cv2.dilate(large[regions].astype(np.uint8), np.ones((5, 5), np.uint8))
+    reach = OBJECT_FADE * max(height, width)
+    keep = 1 - objects * _smooth(.25 * reach, reach, distance)
+    return keep.astype(np.float32), {**audit, "status": "left_out"}
+
+
+def finish_backlit_subject(master, faces, matte_for_image, labels=None):
+    """Modify eligible pixels in place and return the readings used by A1.
+
+    ``labels``: OneFormer ADE20K labels; they keep large objects in the matte unlifted.
+    """
     audit = {"policy": POLICY, "triggered": False, "changed_pixels": 0, "max_delta_L": 0.,
              "before": dict.fromkeys(("face_L", "person_L", "background_L", "gap_L"))}
     if not faces:
@@ -111,6 +151,11 @@ def finish_backlit_subject(master, faces, matte_for_image):
     deficit = TARGET_FACE - audit["before"]["face_L"]
     # Leave room for the OKLab lightness error from 16-bit RGB rounding.
     amount = min(MAX_LIFT - .00002, deficit / max(.001, float(weight[face].mean())))
+    # After ``amount``: leaving an object out must not change how much the person is lifted.
+    if labels is not None:
+        keep, audit["objects_left_out"] = _without_objects(closed, faces, labels, master.shape)
+        if keep is not None:
+            weight *= cv2.resize(keep, (width, height), interpolation=cv2.INTER_LINEAR)
     for top in range(0, height, STRIP):
         block = master[top:top + STRIP]
         old_light = light[top:top + STRIP]
