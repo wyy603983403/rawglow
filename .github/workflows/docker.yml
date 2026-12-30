@@ -2,7 +2,8 @@ name: Docker
 
 on:
   pull_request:
-    paths: ["Dockerfile", "docker/**", ".dockerignore", "requirements/**", "src/**", ".github/workflows/docker.yml"]
+    paths: ["Dockerfile", "docker/**", ".dockerignore", "requirements/**", "src/**", ".github/cameras/**",
+            ".github/scripts/fetch_samples.py", ".github/workflows/docker.yml"]
   workflow_dispatch:
 
 permissions:
@@ -32,10 +33,8 @@ jobs:
         run: |
           set -euxo pipefail
           mkdir -p e2e/raw e2e/out e2e/models
-          # Sony ILCE-7M3 sample from raw.pixls.us, CC0 public domain.
-          curl -fsSL -o e2e/raw/sample.ARW \
-            "https://raw.pixls.us/getfile.php/2414/nice/Sony%20-%20ILCE-7M3%20-%2014bit%2014bit%20compressed%20(3:2).ARW"
-          echo "250784580ea527442c09004417bb0eead484f2bf3ee8f9121a776ac65bb50d0f  e2e/raw/sample.ARW" | sha256sum -c
+          # Sony ILCE-7M3 sample from raw.pixls.us, CC0; another Sony photo while that site is down.
+          python3 .github/scripts/fetch_samples.py e2e/raw sony-a7m3.ARW
           chmod 777 e2e/out e2e/models
           docker run --rm -v "$PWD/e2e/models:/models" --entrypoint python rawglow:test \
             -m rawglow models download /models
