@@ -113,3 +113,55 @@ def test_a_long_slit_in_the_matte_leaves_no_dark_streak():
     audit = backlit.finish_backlit_subject(master, [FACE], lambda rgb: (alpha, None))
     assert audit["closed_gap_fraction"] > 0
     np.testing.assert_allclose(master.astype(int), expected.astype(int), atol=300)
+
+
+def stall():
+    """A person (left) whose matte also covers a large pile of goods and a small bag."""
+    master = np.full((200, 400, 3), 210 * 257, np.uint16)
+    alpha = np.zeros((200, 400), np.float32)
+    alpha[30:190, 30:110] = 1  # person
+    alpha[60:190, 110:380] = 1  # goods touching the person
+    alpha[10:30, 50:80] = 1  # hat
+    master[alpha > 0] = 48 * 257
+    labels = np.zeros((200, 400), np.uint8)
+    labels[30:190, 30:110] = 12
+    return master, alpha, labels, {"x": 50, "y": 40, "w": 40, "h": 50}
+
+
+def lift(master, alpha, labels, face):
+    out = master.copy()
+    audit = backlit.finish_backlit_subject(out, [face], lambda rgb: (alpha, None), labels)
+    return oklab(out, 65535)[..., 0] - oklab(master, 65535)[..., 0], audit
+
+
+def test_goods_in_the_matte_are_not_lifted_and_the_person_is_lifted_as_before():
+    master, alpha, labels, face = stall()
+    plain, _ = lift(master, alpha, None, face)
+    change, audit = lift(master, alpha, labels, face)
+
+    assert plain[120, 250] > .05  # the matte alone lifts the goods
+    assert audit["objects_left_out"]["status"] == "left_out"
+    assert audit["objects_left_out"]["objects"] == 1
+    np.testing.assert_array_equal(change[62:188, 120:], 0)
+    np.testing.assert_allclose(change[35:185, 35:105], plain[35:185, 35:105], atol=1e-6)
+    np.testing.assert_allclose(change[12:28, 52:78], plain[12:28, 52:78], atol=1e-6)  # a hat stays
+    ramp = change[130, 104:122]  # no new hard edge between the person and the goods
+    assert np.all(np.diff(ramp) <= 1e-6) and np.abs(np.diff(ramp)).max() < .6 * plain[130, 108]
+
+
+def test_labels_that_miss_the_person_leave_the_lift_unchanged():
+    master, alpha, labels, face = stall()
+    plain, _ = lift(master, alpha, None, face)
+    change, audit = lift(master, alpha, np.zeros_like(labels), face)
+    assert audit["objects_left_out"] == {"status": "person_not_labelled"}
+    np.testing.assert_array_equal(change, plain)
+
+
+def test_labels_that_agree_with_the_matte_leave_the_lift_unchanged():
+    master, alpha, labels, face = stall()
+    alpha[:, 110:] = 0
+    master[:, 110:] = 210 * 257
+    plain, _ = lift(master, alpha, None, face)
+    change, audit = lift(master, alpha, labels, face)
+    assert audit["objects_left_out"] == {"status": "none", "objects": 0, "matte_fraction": 0.}
+    np.testing.assert_array_equal(change, plain)

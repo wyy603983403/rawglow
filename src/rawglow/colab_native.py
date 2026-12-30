@@ -609,7 +609,7 @@ def _process_look(source, destination, context, params, spec):
         from .backlit_subject import finish_backlit_subject
 
         started = perf_counter()
-        audit["backlit_subject"] = finish_backlit_subject(out, found, matte_for_image)
+        audit["backlit_subject"] = finish_backlit_subject(out, found, matte_for_image, labels)
         audit["backlit_subject"]["seconds"] = perf_counter() - started
     master = destination.with_suffix(".tif")
     started = perf_counter()
