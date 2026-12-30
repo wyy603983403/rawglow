@@ -2,10 +2,12 @@ name: Windows end-to-end
 
 on:
   pull_request:
-    paths: ["src/**", "requirements/**", ".github/workflows/windows-e2e.yml"]
+    paths: ["src/**", "requirements/**", ".github/cameras/**", ".github/scripts/fetch_samples.py",
+            ".github/workflows/windows-e2e.yml"]
   push:
     branches: [main]
-    paths: ["src/**", "requirements/**", ".github/workflows/windows-e2e.yml"]
+    paths: ["src/**", "requirements/**", ".github/cameras/**", ".github/scripts/fetch_samples.py",
+            ".github/workflows/windows-e2e.yml"]
   workflow_dispatch:
 
 permissions:
@@ -63,10 +65,8 @@ jobs:
           set -euxo pipefail
           E2E="$RUNNER_TEMP/e2e"
           mkdir -p "$E2E/raw" "$E2E/out" "$E2E/models"
-          # Sony ILCE-7M3 sample from raw.pixls.us, CC0 public domain.
-          curl -fsSL -o "$E2E/raw/sony.ARW" \
-            "https://raw.pixls.us/getfile.php/2414/nice/Sony%20-%20ILCE-7M3%20-%2014bit%2014bit%20compressed%20(3:2).ARW"
-          echo "250784580ea527442c09004417bb0eead484f2bf3ee8f9121a776ac65bb50d0f  $E2E/raw/sony.ARW" | sha256sum -c
+          # Sony ILCE-7M3 sample from raw.pixls.us, CC0; another Sony photo while that site is down.
+          python .github/scripts/fetch_samples.py "$E2E/raw" sony-a7m3.ARW
           python -m rawglow models download "$E2E/models"
           python -m rawglow look "$E2E/raw" "$E2E/out" --models "$E2E/models" --cpu-budget 4 | tee "$E2E/report.json"
           python - "$E2E" <<'PY'
