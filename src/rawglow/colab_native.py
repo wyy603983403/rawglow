@@ -418,7 +418,14 @@ def _prepare_look(look, *, backend="cpu", device=0):
     if "scene_model" in look:
         if not protect_people or not isinstance(look["scene_model"], (str, os.PathLike)):
             raise ValueError("OneFormer scene model requires people protection and a model directory")
-        from . import backlit_subject, body_skin_colour, bright_faces, clothing_colour, oneformer
+        from . import (
+            backlit_subject,
+            body_skin_colour,
+            bright_faces,
+            clothing_colour,
+            face_hue,
+            oneformer,
+        )
         from .sheer_clothing import POLICY as sheer_policy
 
         scene_root = Path(look["scene_model"])
@@ -467,6 +474,7 @@ def _prepare_look(look, *, backend="cpu", device=0):
                          **({"sheer_clothing": sheer_policy} if scene is not None else {}),
                          **({"body_skin_colour": body_skin_colour.POLICY} if scene is not None else {}),
                          **({"face_oval": OVAL_POLICY} if scene is not None else {}),
+                         **({"face_hue": face_hue.POLICY} if scene is not None else {}),
                          **({"backlit_subject": backlit_subject.POLICY}
                             if scene is not None and params == LOOK_PRESETS["rich"] else {}),
                          **({"bright_faces": bright_faces.POLICY}
@@ -632,6 +640,10 @@ def _process_look(source, destination, context, params, spec):
         started = perf_counter()
         audit["clothing_colour"] = finish_clothing(out, labels, found, camera_jpeg)
         audit["body_skin_colour"] = finish_body_skin(out, labels, found, camera_jpeg, audit["clothing_colour"])
+        from .face_hue import finish_face_hue
+
+        audit["face_hue"] = finish_face_hue(
+            out, labels, found, options["matte"], camera_jpeg, audit["clothing_colour"])
         from .sheer_clothing import finish_sheer_clothing
 
         audit["sheer_clothing"] = finish_sheer_clothing(
