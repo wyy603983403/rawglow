@@ -30,6 +30,7 @@ def scene():
         camera[block] = colour
         master[block] = turned(colour, degrees)
     labels[:, 184:] = 2
+    labels[:, 120:184] = 12  # the skin-coloured block is a person
     return master, camera, labels
 
 
@@ -74,4 +75,49 @@ def test_missing_camera_reference_leaves_the_image_exact():
     audit = camera_hue.finish_camera_hue(
         master, labels, [], None, no_jpeg, sky={"status": "no_sky"}, clothing={"status": "no_person"})
     assert audit["status"] == "no_reference" and audit["reason"].startswith("synthetic")
+    assert master.tobytes() == before
+
+
+DIM_PILLOW = (105, 68, 50)  # a salmon pillow in lamplight, the colour of skin
+
+
+def pillow(degrees=22, colour=None):
+    """A dim skin-coloured object left of a person whose arm has the same colour."""
+    camera = np.full((160, 240, 3), GREY, np.uint8)
+    master = np.full(camera.shape, 128 * 257, np.uint16)
+    labels = np.zeros(camera.shape[:2], np.uint8)
+    for block in (np.s_[20:140, 10:90], np.s_[20:140, 150:230]):
+        camera[block] = DIM_PILLOW
+        master[block] = turned(colour or DIM_PILLOW, degrees)
+    labels[:, 140:] = 12
+    return master, camera, labels
+
+
+def finish(master, camera, labels):
+    return camera_hue.finish_camera_hue(
+        master, labels, [], None, lambda: camera, sky={"status": "no_sky"}, clothing=WARP)
+
+
+def test_a_dim_skin_coloured_object_follows_the_camera_and_skin_does_not():
+    master, camera, labels = pillow()
+    before = master.copy()
+    assert finish(master, camera, labels)["status"] == "applied"
+    now, ref = oklab(master[60:100, 30:70], 65535), oklab(camera[60:100, 30:70], 255)
+    assert np.abs(hue(now) - hue(ref)).max() < 2
+    np.testing.assert_array_equal(master[:, 140:], before[:, 140:])
+
+
+def test_a_skin_coloured_object_much_lighter_than_the_camera_keeps_its_hue():
+    master, camera, labels = pillow(colour=(205, 150, 120))
+    before = master.tobytes()
+    assert finish(master, camera, labels)["status"] == "no_vivid_shift"
+    assert master.tobytes() == before
+
+
+def test_nearly_grey_stays_nearly_grey_in_the_dark():
+    master, camera, labels = pillow()
+    camera[20:140, 10:90] = (62, 57, 55)
+    master[20:140, 10:90] = turned((62, 57, 55), 22)
+    before = master.tobytes()
+    finish(master, camera, labels)
     assert master.tobytes() == before
