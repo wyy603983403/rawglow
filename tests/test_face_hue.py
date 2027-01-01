@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from rawglow.clothing_colour import in_gamut_linear, oklab
-from rawglow.face_hue import YELLOW_LIMIT, finish_face_hue
+from rawglow.face_hue import LIFTED_EXCESS, YELLOW_LIMIT, finish_face_hue
 from rawglow.look import srgb_encode
 from rawglow.people_colour import face_oval
 
@@ -85,6 +85,24 @@ def test_a_grey_or_foreign_camera_colour_is_not_followed(camera):
     out, audit = run(master, camera)
     assert audit["changed_pixels"] == 0
     np.testing.assert_array_equal(out, master)
+
+
+def test_a_lifted_dark_face_keeps_the_saturation_of_the_camera():
+    # Same exposure change for all: lightness and chroma both 1.6 times the camera's.
+    camera = flat(0, .012, .38, levels=255)
+    yy, xx = np.mgrid[:SHAPE[0], :SHAPE[1]]
+    cheek = np.exp(-((yy - 165) ** 2 + (xx - 155) ** 2) / (2 * 14 ** 2))
+    master = flat(0, .0192 * (1 + .9 * cheek), .608)
+    out, audit = run(master, camera)
+    assert audit["faces"][0]["status"] == "applied"
+    spot, rest = middle(165, 155, 4), middle(95, 100, 6)
+    assert polar(master, spot)[1] > .034
+    assert polar(out, spot)[1] < 1.15 * LIFTED_EXCESS * .0192
+    assert polar(out, spot)[0] == pytest.approx(0, abs=3)
+    assert polar(out, rest)[1] == pytest.approx(.0192, abs=.001)
+    # A face that was not lifted stays, and so does a lifted one with the camera's saturation.
+    for same in (flat(0, .034, .40), flat(0, .0192, .608)):
+        np.testing.assert_array_equal(run(same, camera)[0], same)
 
 
 def test_the_change_has_no_visible_outline():
