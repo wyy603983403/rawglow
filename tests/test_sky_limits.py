@@ -76,6 +76,28 @@ def test_sky_colour_is_limited_up_to_people_while_lightness_still_fades(monkeypa
     assert np.all(np.diff(lab[50:60, 0]) <= 1e-4)
 
 
+def test_blue_beside_hair_that_only_the_matte_found_is_limited(monkeypatch):
+    monkeypatch.setattr(sky_limits, "align_camera", identity_alignment)
+    shape = (80, 100, 3)
+    master = np.full(shape, [70 * 257, 110 * 257, 215 * 257], np.uint16)
+    camera = np.full(shape, [155, 173, 197], np.uint8)
+    master[:, 62:], camera[:, 62:] = [9000, 9500, 14000], [30, 32, 45]  # Dark, slightly blue hair.
+    before = master.copy()
+    labels = np.full(shape[:2], 2, np.uint8)
+    labels[:, 64:] = 12  # The labels miss four columns of the person that the matte has.
+    matte_mask = np.zeros(shape[:2], np.float32)
+    matte_mask[:, 60:] = .8
+
+    sky_limits.finish_sky(master, labels, [], matte_mask, lambda: camera)
+
+    np.testing.assert_array_equal(master[:, 62:], before[:, 62:])
+    lab, old = oklab(master[40, 60:62], 65535), oklab(before[40, 60:62], 65535)
+    cap = 1.30 * np.hypot(*oklab(camera[0, 0], 255)[1:])
+    excess, before_excess = (np.hypot(x[:, 1], x[:, 2]) - cap for x in (lab, old))
+    assert (excess < .3 * before_excess).all()
+    np.testing.assert_allclose(lab[:, 0], old[:, 0], atol=.0003)  # Only the colour changes.
+
+
 def test_sky_colour_is_limited_across_a_coarse_skyline_but_trees_are_not(monkeypatch):
     monkeypatch.setattr(sky_limits, "align_camera", identity_alignment)
     shape = (80, 100, 3)
