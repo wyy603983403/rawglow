@@ -4,6 +4,10 @@ Following the camera everywhere would also copy its own yellow cast, so the
 correction has a side: a face yellower than the camera moves back toward it, a
 redder one moves toward it only up to YELLOW_LIMIT. Shifts are smooth over the
 face, so lips and cheeks keep their own differences.
+
+A backlit face is too dark and grey in the preview to give a hue, but lifting it
+must not make it more saturated: more exposure scales OKLab lightness and chroma
+alike, so there the camera's chroma for the new lightness is the limit.
 """
 
 import cv2
@@ -13,7 +17,7 @@ from .clothing_colour import WARM_HUES, camera_valid, in_gamut_linear, oklab
 from .look import _smooth, srgb_encode
 from .people_colour import OVAL_POLICY, camera_skin_pixels, face_oval, face_protection
 
-POLICY = "camera-jpeg-face-hue-v1"
+POLICY = "camera-jpeg-face-hue-v2"
 GRID = 160              # short side of a face while the shift is measured
 PERSON_GRID = 1500      # long side of the photo while finding the person
 MIN_CAMERA_FACE = 24    # preview pixels; smaller faces have no reliable colour
@@ -26,6 +30,23 @@ SIGMA = 0.03            # of the short side
 NOISE_SIGMA = 0.01
 PATCH_EXCESS = 1.08     # chroma over the camera, relative to the rest of the face
 PATCH_STRENGTH = 0.8
+LIFTED = (1.15, 1.35)   # lightness over the camera: only lifted faces get the chroma limit
+LIFTED_EXCESS = 1.2     # chroma over the camera at the same exposure; 1.05 left faces grey
+LIFTED_FLOOR = 0.5
+
+
+def _lifted_factor(cur, cam, seen, smooth):
+    """Chroma factor that keeps a lifted, nearly grey face as saturated as the camera's."""
+    near = smooth(seen)
+    total = np.maximum(near, 1e-4)
+    light, a, b = (smooth(seen * cur[..., k]) / total for k in range(3))
+    cam_light, cam_a, cam_b = (smooth(seen * cam[..., k]) / total for k in range(3))
+    lift = light / np.maximum(cam_light, 1e-2)
+    camera_chroma = np.hypot(cam_a, cam_b)
+    limit = LIFTED_EXCESS * camera_chroma * lift
+    factor = np.clip(limit / np.maximum(np.hypot(a, b), 1e-4), LIFTED_FLOOR, 1)
+    weight = _smooth(*LIFTED, lift) * (1 - _smooth(*CAMERA_CHROMA, camera_chroma)) * _smooth(*COVERAGE, near)
+    return 1 + (factor - 1) * weight
 
 
 def _field(current, camera, valid, person, oval, size):
@@ -52,7 +73,9 @@ def _field(current, camera, valid, person, oval, size):
     usual = max(1.0, float(np.median(ratio[face]))) if np.count_nonzero(face) > 50 else np.inf
     factor = 1 - PATCH_STRENGTH * (1 - np.minimum(1, PATCH_EXCESS * usual / np.maximum(ratio, 1e-3)))
     weight = _smooth(*COVERAGE, near / np.maximum(smooth(person), 1e-3)) * person * oval * warm
-    return (STRENGTH * smooth(shift) * weight).astype(np.float32), (1 + (factor - 1) * weight).astype(np.float32)
+    factor = 1 + (factor - 1) * weight
+    lifted = 1 + (_lifted_factor(cur, cam, valid * person, smooth) - 1) * person * oval
+    return (STRENGTH * smooth(shift) * weight).astype(np.float32), np.minimum(factor, lifted).astype(np.float32)
 
 
 def finish_face_hue(master, labels, faces, matte, reference, clothing):
