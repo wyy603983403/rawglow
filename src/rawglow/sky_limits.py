@@ -3,12 +3,19 @@
 import cv2
 import numpy as np
 
-from .clothing_colour import AlignmentError, align_camera, camera_valid, in_gamut_linear, oklab
+from .clothing_colour import (
+    AlignmentError,
+    align_camera,
+    camera_valid,
+    in_gamut_linear,
+    oklab,
+    person_support,
+)
 from .look import STRIP, _smooth, srgb_encode
 from .people_colour import face_protection
 from .scene_sky import accepted_sky, subject_mask
 
-POLICY = "camera-jpeg-sky-limits-v4"
+POLICY = "camera-jpeg-sky-limits-v5"
 MAX_DARKER_L = 0.05
 MAX_CHROMA_RATIO = 1.30
 FEATHER_REFERENCE_EDGE = 1800
@@ -85,12 +92,21 @@ def finish_sky(master, labels, faces, matte, reference, *, clothing=None):
         chroma_weights = _smooth(0., SKY_FEATHER * scale, distance)
         distance = cv2.distanceTransform((~protected).astype(np.uint8), cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
         weights = weights * _smooth(0., SUBJECT_FEATHER * scale, distance)
+        chroma_weights = chroma_weights * ~protected
         del distance
     # The sky labels are coarse: they miss the real skyline by a few pixels either way, and
     # fading the colour limit out along them left a jagged bright blue line on trees and roofs.
     distance = cv2.distanceTransform((~allowed).astype(np.uint8), cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
-    skyline = (1 - _smooth(0., SKYLINE_REACH * scale, distance)) * (valid & ~protected)
-    del distance, protected, valid
+    # Hair tips just outside the labelled person, which only the matte found, were limited neither
+    # here nor by the clothing step and turned blue. A person the labels missed entirely stays out.
+    labelled = person_support(labels, master.shape)
+    beside = ~protected
+    if labelled.any():
+        gap = cv2.distanceTransform((~labelled).astype(np.uint8), cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
+        beside = np.maximum(beside, 1 - _smooth(.5 * SKYLINE_REACH * scale, 1.5 * SKYLINE_REACH * scale, gap)) * ~labelled
+        del gap
+    skyline = (1 - _smooth(0., SKYLINE_REACH * scale, distance)) * (valid * beside)
+    del distance, protected, valid, labelled, beside
     # People are already excluded; only faces nobody segmented need their box.
     boxes = face_protection(master.shape, mask.shape[::-1], faces, labels, matte)[1]
     if boxes.any():
