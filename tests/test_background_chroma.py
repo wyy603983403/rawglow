@@ -129,3 +129,17 @@ def test_full_weight_pixels_never_pass_the_checked_limit_by_a_rounding_step(sour
     cap = np.float32([cap])
     _, c0, _, c2, *_ = colour_cap(np.uint16([source]), np.uint8([camera]), cap, np.ones(1, np.float32))
     assert not (c2 > c0 * cap + 1e-6).any()
+
+
+def test_a_window_reflecting_the_sky_is_limited_like_the_glass_around_it():
+    master = np.full((80, 120, 3), [30 * 257, 105 * 257, 160 * 257], np.uint16)
+    camera = np.full(master.shape, [90, 105, 125], np.uint8)
+    labels = np.zeros(master.shape[:2], np.uint8)
+    labels[:30, 100:] = 2  # An upper corner on a dominant facade: the sky steps do not accept it.
+    _, clothing = identity_alignment(camera, master)
+    audit = background_chroma.finish_background_chroma(
+        master, labels, [], None, lambda: camera, sky={"status": "no_accepted_sky"}, clothing=clothing)
+    assert audit["status"] == "applied"
+    limit = 1.5 * np.linalg.norm(oklab(camera[0, 0], 255)[1:])
+    assert np.linalg.norm(oklab(master[10, 110], 65535)[1:]) == pytest.approx(limit, abs=.0005)
+    np.testing.assert_array_equal(master, np.broadcast_to(master[60, 20], master.shape))  # No edge at the label.
