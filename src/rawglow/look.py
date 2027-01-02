@@ -597,7 +597,7 @@ def apply_look(rgb, params: dict, *, reference_median=None, faces=(),
             raise ValueError("scene sky requires person and face protection")
         from .scene_sky import SKY_STRENGTH, VIBRANCE_REDUCTION, scene_masks
 
-        scene = scene_masks(scene_labels, rgb.shape, matte)
+        scene = scene_masks(scene_labels, rgb.shape, matte, rgb, scale)
         people_audit["scene_sky"] = scene["audit"]
 
     def linear_strip(r0, r1):

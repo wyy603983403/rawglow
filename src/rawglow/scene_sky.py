@@ -9,6 +9,9 @@ PERSON = 12
 SKY_STRENGTH = 0.25
 VIBRANCE_REDUCTION = 0.60
 CLOTHING_GAP = 0.03  # of the long side
+SURFACE_REACH = 0.03  # of the long side: how far a wall looks for its own colour
+SURFACE_COLOUR = 0.025  # OKLab a and b; larger differences are another surface
+SURFACE_GRID = 256
 
 
 def accepted_sky(labels):
@@ -53,7 +56,66 @@ def clothing_mask(subject):
     return cv2.morphologyEx(subject.astype(np.uint8), cv2.MORPH_CLOSE, kernel)
 
 
-def scene_masks(labels, shape, matte):
+def _sample(grid, x, y):
+    """Bilinear values of ``grid`` at the points ``x``, ``y``; the border is repeated."""
+    h, w = grid.shape[:2]
+    x, y = np.clip(x, 0, w - 1), np.clip(y, 0, h - 1)
+    x0, y0 = np.minimum(x.astype(np.int64), w - 2), np.minimum(y.astype(np.int64), h - 2)
+    fx, fy = (x - x0)[:, None], (y - y0)[:, None]
+    values, at = grid.reshape(h * w, -1), y0 * w + x0
+    return ((values[at] * (1 - fx) + values[at + 1] * fx) * (1 - fy)
+            + (values[at + w] * (1 - fx) + values[at + w + 1] * fx) * fy)
+
+
+def follow_surfaces(mask, image, scale):
+    """Average ``mask`` over the nearby area of the same colour.
+
+    OneFormer sometimes calls one part of a painted object a wall and the rest something
+    else. A step that acts on walls only then drew that label edge on a plain surface.
+    Each colour is blurred on its own, so edges between two colours stay where they are.
+    """
+    from .look import _to_lab, srgb_decode
+
+    mask = mask.astype(np.float32)
+    if mask.min() == mask.max():
+        return mask
+    h, w = mask.shape
+    small = cv2.resize(image, (w, h), interpolation=cv2.INTER_AREA).astype(np.float32) * np.float32(scale)
+    lab = _to_lab(srgb_decode(np.clip(small, 0, 1).reshape(-1, 3))).reshape(h, w, 3).astype(np.float32)
+    colour = cv2.GaussianBlur(lab[..., 1:], (0, 0), 1.2).reshape(-1, 2) / np.float32(SURFACE_COLOUR)
+    shrink = max(1.0, max(h, w) / SURFACE_GRID)
+    gw, gh = max(2, round(w / shrink)), max(2, round(h / shrink))
+    cell = ((np.arange(h) * gh // h)[:, None] * gw + np.arange(w) * gw // w).ravel()
+    sigma = max(1.0, SURFACE_REACH * max(gw, gh))
+
+    # Every pixel belongs to its four nearest colours, weighted by distance.
+    base = np.floor(colour).astype(np.int64)
+    part = colour - base
+    base -= base.min(0)
+    wide = int(base[:, 1].max()) + 2
+    members = [((base[:, 0] + i) * wide + base[:, 1] + j,
+                np.abs(1 - i - part[:, 0]) * np.abs(1 - j - part[:, 1])) for i in (0, 1) for j in (0, 1)]
+    total, near = np.zeros(h * w, np.float32), np.zeros(h * w, np.float32)
+    nodes = np.concatenate([node for node, _ in members])
+    pixels = np.tile(np.arange(h * w), 4)
+    weights = np.concatenate([weight for _, weight in members])
+    order = np.argsort(nodes, kind="stable")
+    cuts = np.flatnonzero(np.diff(nodes[order])) + 1
+    flat = mask.ravel()
+    for group in np.split(order, cuts):
+        where, weight = pixels[group], weights[group]
+        sums = np.dstack([np.bincount(cell[where], weight * value, gh * gw).reshape(gh, gw)
+                          for value in (flat[where], 1)]).astype(np.float32)
+        y, x = np.divmod(where, w)
+        at = [((x + .5) * gw / w - .5).astype(np.float32), ((y + .5) * gh / h - .5).astype(np.float32)]
+        sums = cv2.GaussianBlur(sums, (0, 0), sigma)
+        found = _sample(sums, *at)
+        total[where] += weight * found[:, 0]
+        near[where] += weight * found[:, 1]
+    return np.where(near > 1e-6, np.clip(total / np.maximum(near, 1e-6), 0, 1), flat).reshape(h, w).astype(np.float32)
+
+
+def scene_masks(labels, shape, matte, image=None, scale=1.0):
     """Feather sky inwards and taper local contrast around silhouettes."""
     from .look import _smooth
 
@@ -81,6 +143,10 @@ def scene_masks(labels, shape, matte):
         detail_keep = 0.12 + 0.88 * _smooth(0.0, max(labels.shape) * 0.012, distance)
     else:
         detail_keep = np.ones_like(sky, dtype=np.float32)
+    facade = (labels == 0) | (labels == 1)
+    if image is not None:
+        facade = follow_surfaces(facade, image, scale)
+
     def up(mask):
         return cv2.resize(mask.astype(np.float32, copy=False), (w, h), interpolation=cv2.INTER_LINEAR)
 
@@ -93,5 +159,5 @@ def scene_masks(labels, shape, matte):
         "clothes_zero_vibrance_chroma": 0.05,
     }
     return {"sky": up(ramp), "sky_colour": up(sky), "detail": up(detail_keep),
-            "facade": up((labels == 0) | (labels == 1)), "grass": up(labels == 9),
+            "facade": up(facade), "grass": up(labels == 9),
             "clothing": up(clothing_mask(subject)), "audit": audit}

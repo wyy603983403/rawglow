@@ -84,3 +84,33 @@ def test_a_missed_patch_of_clothing_is_not_given_background_vibrance():
     masks = scene_masks(labels, (200, 300, 3), None)
     assert masks["clothing"][32:188, 102:192].min() == 1  # a notch keeps a shallow dent outside
     assert masks["clothing"][:, :95].max() == 0 and masks["clothing"][:, 205:].max() == 0
+
+
+def surface(*colours):
+    """Vertical stripes of OKLab colours, 200 x 300, as 16-bit sRGB."""
+    lab = np.repeat(np.array(colours, np.float32), 300 // len(colours), axis=0)[None].repeat(200, axis=0)
+    return np.rint(look.srgb_encode(look._to_linear(lab)) * 65535).astype(np.uint16)
+
+
+def test_a_wall_label_ends_at_the_edge_of_the_surface():
+    orange, green = (.6, .07, .09), (.6, -.05, .09)
+    image = surface(orange, orange, green)
+    labels = np.full((200, 300), 108, np.uint8)
+    labels[:, 190:] = 0  # the green wall, and a strip of the orange block
+    mask = scene_sky.scene_masks(labels, image.shape, None, image, 1 / 65535)["facade"]
+    assert mask[:, :170].max() < .1
+    assert mask[:, 206:].min() > .9
+    assert mask[:, 190:195].max() < .6
+    assert np.abs(np.diff(mask[:, :196], axis=1)).max() < .06
+    whole = scene_sky.scene_masks(np.zeros_like(labels), image.shape, None, image, 1 / 65535)["facade"]
+    assert whole.min() == 1
+
+
+def test_one_painted_block_split_by_the_labels_shows_no_seam():
+    image = surface((.6, .08, .11))
+    labels = np.full((200, 300), 108, np.uint8)
+    labels[:, :150] = 0
+    out, _ = look.apply_look(image, look.LOOK_PRESETS["rich"], protect_people=True, scene_labels=labels)
+    steps = np.abs(np.diff(out.astype(int), axis=1)).max() / 257
+    assert np.abs(out[100, 20].astype(int) - out[100, 280]).max() / 257 > 4  # the limit still acts on walls
+    assert steps < 1.5
