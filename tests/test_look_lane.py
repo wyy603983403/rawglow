@@ -180,7 +180,7 @@ def test_scene_model_is_checked_and_used_on_the_native_look(look_rig, monkeypatc
     assert recipe["models"][-1] == identity
     assert recipe["pipeline"]["scene_colour"]["device"] == "cpu"
     assert recipe["pipeline"]["body_skin_colour"] == "camera-jpeg-body-skin-hue-v1"
-    assert recipe["pipeline"]["face_hue"] == "camera-jpeg-face-hue-v2"
+    assert recipe["pipeline"]["face_hue"] == "camera-jpeg-face-hue-v3"
     assert recipe["pipeline"]["face_skip"] == look.FACE_CAMERA_POLICY
     # One read for the washed-out face check, one shared by the face skip and the scene steps.
     assert len(reads) <= 2

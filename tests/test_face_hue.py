@@ -105,6 +105,22 @@ def test_a_lifted_dark_face_keeps_the_saturation_of_the_camera():
         np.testing.assert_array_equal(run(same, camera)[0], same)
 
 
+def test_a_lifted_dim_face_turns_toward_a_clear_skin_hue_but_never_redder():
+    # Lifted 1.2 times, and too grey in the camera for single pixels to give a hue.
+    camera = flat(42, .018, .48, levels=255)
+    out, _ = run(flat(20, .034, .58), camera)
+    hue, chroma = polar(out, middle())
+    assert 36 < hue < 43
+    assert chroma < 1.05 * LIFTED_EXCESS * .018 * .58 / .48
+    yellow, _ = run(flat(60, .021, .58), camera)
+    assert polar(yellow, middle())[0] == pytest.approx(60, abs=1)
+    # Not lifted, no colour in the camera, or a cast instead of skin: the hue stays.
+    for master, other in ((flat(20, .021, .49), camera),
+                          (flat(20, .008, .58), flat(42, .006, .48, levels=255)),
+                          (flat(20, .021, .58), flat(200, .018, .48, levels=255))):
+        assert polar(run(master, other)[0], middle())[0] == pytest.approx(20, abs=2)
+
+
 def test_the_change_has_no_visible_outline():
     out, _ = run(flat(66), flat(45, levels=255))
     _, a, b = np.moveaxis(oklab(out, 65535), -1, 0)
