@@ -7,8 +7,9 @@ from .chroma_cap import colour_cap
 from .clothing_colour import AlignmentError, _resize_matrix, align_camera, camera_rgb_strip, oklab
 from .look import STRIP, _smooth
 from .people_colour import SOLID_ALPHA, face_protection
+from .scene_sky import accepted_sky
 
-POLICY = "camera-jpeg-background-chroma-v6"
+POLICY = "camera-jpeg-background-chroma-v7"
 MAX_RATIO = 1.5
 # A camera JPEG much darker than the result is a low ceiling: the same colour
 # has less chroma when it is darker (OKLab chroma scales with lightness). Where
@@ -28,6 +29,7 @@ GROUND = (3, 6, 11, 13, 46, 52, 91, 94, 140)
 STRUCTURE = (0, 1, 5, 14, 25, 42)
 PERSON = 12
 SKY = 2
+BUILDING = 1
 # Everything else in the background. OneFormer often splits one painted object
 # between a listed class and another; a limit on only one part draws the split.
 OTHER = tuple(sorted(set(range(150)) - {PERSON, SKY} - set(PLANT + WATER + GROUND + STRUCTURE)))
@@ -82,7 +84,7 @@ def _background_weight(size, labels, matte):
             return np.ones(full.shape, np.float32)
         return _smooth(0.0, feather, cv2.distanceTransform(1 - full, cv2.DIST_L2, 5)).astype(np.float32)
 
-    person, sky = labels == PERSON, labels == SKY
+    person, sky = labels == PERSON, accepted_sky(labels)[0] > 0
     if matte is None:
         return away_from(person | sky)
     alpha = cv2.resize(np.asarray(matte, np.float32), labels.shape[::-1], interpolation=cv2.INTER_AREA)
@@ -95,12 +97,22 @@ def _background_weight(size, labels, matte):
     return away_from(sky | (person & ~reached)) * (1 - solid)
 
 
+def _with_rejected_sky(labels):
+    """Labels with sky that the sky steps did not accept turned into part of a building.
+
+    That is mostly a window reflecting the sky. The sky limit leaves it alone, so without
+    this nothing limited its blue, and it ended in a hard edge where the label did.
+    """
+    return np.where((labels == SKY) & (accepted_sky(labels)[0] == 0), np.uint8(BUILDING), labels)
+
+
 def finish_background_chroma(master, labels, faces, matte, reference, *, sky, clothing):
     """Limit camera-referenced chroma after the shared CPU or CUDA look."""
     audit = {"policy": POLICY, "max_camera_ratio": MAX_RATIO, "changed_pixels": 0, "regions": {},
              "lightness_relief": {"policy": RELIEF_POLICY, "deadband": RELIEF_DEADBAND, "max": RELIEF_MAX,
                                   "relieved_pixels": 0, "max_factor": 1.0}}
-    if np.isin(labels, (PERSON, SKY)).all():
+    regions = _with_rejected_sky(labels)
+    if np.isin(regions, (PERSON, SKY)).all():
         return {**audit, "status": "no_regions"}
     try:
         camera = reference()
@@ -108,7 +120,7 @@ def finish_background_chroma(master, labels, faces, matte, reference, *, sky, cl
     except AlignmentError as error:
         return {**audit, "status": "no_reference", "reason": str(error)}
     h, w = master.shape[:2]
-    sem = cv2.resize(labels, (w, h), interpolation=cv2.INTER_NEAREST)
+    sem = cv2.resize(regions, (w, h), interpolation=cv2.INTER_NEAREST)
     # One feather for the whole background: classes that touch share the limit, so
     # it fades out only toward people and sky.
     weight = _background_weight((w, h), labels, matte)
